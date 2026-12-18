@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- CI 的 actions 升级到当前大版本：checkout@v7、setup-go@v7（关掉缓存——
+  零依赖仓库没有 go.sum，每次构建都报 Restore cache failed）、
+  upload-artifact@v7、action-gh-release@v3、golangci-lint-action@v9。
+  golangci-lint 仍固定 v2.16.0（与本地验证的版本一致）。
 - README 快速开始给出免编译安装路径：`releases/latest/download` 直链下载
   （不依赖 GitHub API，不会被匿名限流），grep + shasum/sha256sum 校验，
   `stele rules install` 一条命令写规则段；clone 地址换成真实仓库。

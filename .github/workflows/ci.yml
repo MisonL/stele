@@ -22,15 +22,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: fmt + vet（与本地 make check 同源）
         run: make fmt-check vet
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
 
@@ -44,11 +45,12 @@ jobs:
         # 目前是无操作）都没适配，装进矩阵只会制造红灯假信号。windows 先只保证能编译。
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: 单元测试（含竞态检测）
         run: make race
 
@@ -56,11 +58,12 @@ jobs:
     name: windows 构建冒烟
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: 编译（Windows 上 flock 退化为无操作，行为见 docs/DESIGN.md）
         run: go build ./... && go vet ./...
       - name: 覆盖率
@@ -68,7 +71,7 @@ jobs:
         run: go test -coverprofile=coverage.out ./...
       - name: 上传覆盖率
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.out
@@ -77,11 +80,12 @@ jobs:
     name: fuzz（短时）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: 种子语料冒烟
         run: go test -run Fuzz ./internal/rules ./internal/store ./internal/guard
       - name: 逐目标真模糊（各 30s；-fuzz 一次只能指定一个目标）
@@ -95,11 +99,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: verify.sh
         run: ./verify.sh
       - name: acceptance.sh（不触碰真实家目录）
@@ -109,7 +114,7 @@ jobs:
     name: Linux 专项（容器）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 容器内验收
         run: ./tests/docker/run.sh
 
@@ -117,13 +122,14 @@ jobs:
     name: 构建产物
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: 交叉编译（darwin/linux/windows × amd64/arm64）
         run: |
           set -eu
@@ -147,7 +153,7 @@ jobs:
           ldd dist/stele-linux-amd64 2>&1 | grep -q "not a dynamic executable" \
             || { echo "产物不是静态链接"; ldd dist/stele-linux-amd64; exit 1; }
       - name: 归档产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stele-binaries
           path: dist/

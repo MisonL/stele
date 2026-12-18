@@ -17,13 +17,14 @@ jobs:
     name: 构建并发版
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
+          cache: false
       - name: 发版前自检（tag 与 CHANGELOG、代码版本一致）
         run: |
           make version
@@ -54,7 +55,7 @@ jobs:
           scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > release-notes.md
           cat release-notes.md
       - name: GitHub Release（草稿）
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           draft: true
           body_path: release-notes.md
