@@ -10,8 +10,11 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-versioning.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 git clone -q "$HERE" "$WORK/repo"
-# bump 的纪律是发布从 master 切；克隆默认跟源仓库的当前分支，先切回 master。
-git -C "$WORK/repo" checkout -q master
+# bump 的纪律是发布从 master 切。克隆默认跟源仓库的当前分支，但检出环境
+# （CI 的 PR merge ref、他人的 fork）不一定有 master 这个名字——
+# checkout -B 把当前 HEAD 落成本地 master：分支纪律本身另由 bump 的拒绝路径覆盖，
+# 这里只需要一个名字叫 master 的分支来跑完整流程。
+git -C "$WORK/repo" checkout -q -B master
 # 同步当前工作树（排除 .git）：测试测的永远是眼前的代码，包括未提交的改动；
 # gitignore 的构建产物同步过去也不算脏（git status --porcelain 不看它们）。
 rsync -a --exclude '/.git/' "$HERE/" "$WORK/repo/"
