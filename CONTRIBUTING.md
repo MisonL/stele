@@ -26,7 +26,8 @@ make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
 - **macOS 只占一个 runner 槽位**：`race 测试 + verify + acceptance + versioning` 串在一个 job 里。
   实测 macOS runner 排队 15 分钟会被 GitHub 取消，之前 lint/test/验收 各占一槽等于三倍取消概率。
   lint 是 OS 无关的，留在 ubuntu。
-- **Windows 只做编译冒烟**：文件权限断言（0600/0700）与 flock（Windows 上是无操作）都没适配。
+- **Windows 做编译冒烟 + 文件锁测试**：锁已用 `LockFileEx` 实现并在 CI 上真跑；
+  文件权限断言（0600/0700）没有适配 Windows 语义，所以不跑完整测试矩阵。
 - **PR 门禁只跑确定性的 fuzz 语料**（`make fuzz`，含 testdata 里的回归输入）。
   时间盒真模糊在 `fuzz-nightly.yml`（每天一次，也可手动指定时长）：
   Go 在 `-fuzztime` 到点时有竞态，worker 没在宽限期停下就报 `context deadline exceeded`，

@@ -155,7 +155,11 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
 - 已知限制：`Read` 回显的文件名取自用户输入而非磁盘真实名（大小写不敏感文件系统上
   `cat FOO` 回显 `FOO` 而真实文件是 `foo`）；危害仅限显示，`doctor` 的 `id_collision`
   检查能发现真正的遮蔽冲突。
-- 已知限制：Windows 上没有跨进程锁。
+- Windows：锁用 `LockFileEx`（排他、阻塞等待，语义对齐 flock）。`LockFileEx` 对
+  同一进程重复锁同一区间直接返回成功，所以另加了一层进程内互斥——两层都拿满才
+  和 unix 的 `flock` 行为一致。CI 在 `windows-latest` 上真跑锁测试。
+- 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，
+  不映射到 Windows ACL，因此只做编译冒烟与锁测试，不进完整测试矩阵。
 
 ## 9. 同步与备份
 

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- Windows 上的进程间写锁从无操作改为真正的 `LockFileEx` 实现：此前并发写同一
+  记忆目录在两个 Windows 进程间完全不互斥（`lock_other.go` 的注释还写着
+  “退化成本进程内串行”，但那层串行也不存在）。同时补进程内互斥——`LockFileEx`
+  对同进程重复锁同一区间不阻塞。CI 的 windows job 真跑跨进程 + 跨 goroutine 锁测试。
+  其余非 unix/Windows 平台仍是无操作，注释已改成实话。
+
 ## [0.4.2] - 2026-12-18
 
 ### Changed
