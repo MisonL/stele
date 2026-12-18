@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Changed
+- CI 门禁去掉两个 flaky 来源（都在首次真跑 CI 时实测到）：
+  时间盒真模糊（`-fuzz` + `-fuzztime`）挪到 `fuzz-nightly.yml`（每天一次、可手动指定时长），
+  门禁只跑确定性的种子与回归语料——Go 在 fuzztime 到点时有竞态，
+  worker 没在宽限期停下就报 `context deadline exceeded`，同一提交三次里挂一次；
+  macOS 从三个 runner 槽位（lint/test/验收）收成一个串行 job——实测排队 15 分钟会被
+  GitHub 取消，三槽等于三倍取消概率。`make fuzz-real` 支持 `FUZZTIME=` 参数。
 - CI 的 actions 升级到当前大版本：checkout@v7、setup-go@v7（关掉缓存——
   零依赖仓库没有 go.sum，每次构建都报 Restore cache failed）、
   upload-artifact@v7、action-gh-release@v3、golangci-lint-action@v9。

@@ -20,9 +20,17 @@ make docker       # Linux 容器里的专项检查（大小写碰撞、并行写
 make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
 ```
 
-`make ci` 与 `.github/workflows/ci.yml` 的 job 一一对应（lint/test/fuzz/验收/容器/构建产物）。
-注意两点：CI 不跑 Windows 的测试矩阵——文件权限断言与 flock（Windows 上是无操作）都没适配，
-Windows 只做编译冒烟；fuzz 目标用 `make fuzz-real` 真跑（`-fuzz` 一次只能指定一个目标，所以逐个跑）。
+`make ci` 与 `.github/workflows/ci.yml` 的 job 对应：`lint`、`test`、`macos`、
+`windows-build`、`fuzz-seeds`、`acceptance`、`linux-docker`、`build`。三条边界是有意为之：
+
+- **macOS 只占一个 runner 槽位**：`race 测试 + verify + acceptance + versioning` 串在一个 job 里。
+  实测 macOS runner 排队 15 分钟会被 GitHub 取消，之前 lint/test/验收 各占一槽等于三倍取消概率。
+  lint 是 OS 无关的，留在 ubuntu。
+- **Windows 只做编译冒烟**：文件权限断言（0600/0700）与 flock（Windows 上是无操作）都没适配。
+- **PR 门禁只跑确定性的 fuzz 语料**（`make fuzz`，含 testdata 里的回归输入）。
+  时间盒真模糊在 `fuzz-nightly.yml`（每天一次，也可手动指定时长）：
+  Go 在 `-fuzztime` 到点时有竞态，worker 没在宽限期停下就报 `context deadline exceeded`，
+  慢 runner 上偶发，不能当阻断信号。本地长跑：`make fuzz-real FUZZTIME=2m`。
 
 ## 发布流程
 

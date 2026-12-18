@@ -15,12 +15,8 @@ concurrency:
 
 jobs:
   lint:
-    name: lint (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: lint
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -36,14 +32,8 @@ jobs:
           version: v2.16.0
 
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # 不含 windows：文件权限语义（0600/0700 断言）与 flock（lock_other.go
-        # 目前是无操作）都没适配，装进矩阵只会制造红灯假信号。windows 先只保证能编译。
-        os: [ubuntu-latest, macos-latest]
+    name: test (ubuntu)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -53,6 +43,27 @@ jobs:
           cache: false
       - name: 单元测试（含竞态检测）
         run: make race
+
+  # macOS 相关行为（权限位、软链、flock、home 路径）收进一个 job：
+  # 之前 lint/test/验收 各占一个 macOS runner 槽位，实测排队 15 分钟会被 GitHub
+  # 取消，三个槽位等于三倍取消概率。lint 是 OS 无关的，留在 ubuntu。
+  macos:
+    name: macos（race 测试 + 隔离验收）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 单元测试（含竞态检测）
+        run: make race
+      - name: 仓库验收 + 隔离安装验收
+        run: |
+          ./verify.sh
+          ./tests/acceptance.sh
+      - name: 版本体系端到端
+        run: make versioning
 
   windows-build:
     name: windows 构建冒烟
@@ -76,8 +87,8 @@ jobs:
           name: coverage
           path: coverage.out
 
-  fuzz:
-    name: fuzz（短时）
+  fuzz-seeds:
+    name: fuzz（种子语料）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -86,18 +97,16 @@ jobs:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
           cache: false
-      - name: 种子语料冒烟
-        run: go test -run Fuzz ./internal/rules ./internal/store ./internal/guard
-      - name: 逐目标真模糊（各 30s；-fuzz 一次只能指定一个目标）
-        run: make fuzz-real
+      # 确定性的种子 + testdata 语料（含 fuzz 抓到的失败输入），适合当 PR 门禁。
+      # 带 -fuzz 的时间盒真模糊挪到 fuzz-nightly.yml：Go 在 -fuzztime 到点时有已知
+      # 竞态（worker 没在宽限期停下就报 context deadline exceeded），慢 runner 上
+      # 偶发，实测同一提交三次里挂一次，不能当阻断信号。
+      - name: 种子与回归语料
+        run: make fuzz
 
   acceptance:
-    name: 隔离安装验收
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: 隔离安装验收 (ubuntu)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

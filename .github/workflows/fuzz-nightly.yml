@@ -1,0 +1,41 @@
+name: fuzz-nightly
+
+# 带 -fuzz 的时间盒真模糊放这里：每天一次 + 手动触发。
+# 不放 PR 门禁：Go 在 -fuzztime 到点时有已知竞态（worker 没在宽限期停下就报
+# context deadline exceeded），慢 runner 上偶发，不适合当阻断信号。
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: 每个目标的模糊时长（Go duration，如 2m）
+        default: 2m
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-nightly
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: 真模糊（${{ github.event.inputs.fuzztime || '2m' }} / 目标）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 逐目标真模糊
+        run: make fuzz-real FUZZTIME="${{ github.event.inputs.fuzztime || '2m' }}"
+      - name: 失败输入随日志留存
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: internal/**/testdata/fuzz
+          if-no-files-found: ignore
