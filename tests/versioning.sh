@@ -9,23 +9,28 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-versioning.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
-git clone -q "$HERE" "$WORK/repo"
-# bump 的纪律是发布从 master 切。克隆默认跟源仓库的当前分支，但检出环境
-# （CI 的 PR merge ref、他人的 fork）不一定有 master 这个名字——
-# checkout -B 把当前 HEAD 落成本地 master：分支纪律本身另由 bump 的拒绝路径覆盖，
-# 这里只需要一个名字叫 master 的分支来跑完整流程。
-git -C "$WORK/repo" checkout -q -B master
-# 同步当前工作树（排除 .git）：测试测的永远是眼前的代码，包括未提交的改动；
-# gitignore 的构建产物同步过去也不算脏（git status --porcelain 不看它们）。
+# 构造与源仓库历史无关的干净基线：CI 的浅检出（actions/checkout 默认
+# fetch-depth: 1）没有 tag 也没有历史，而审计要求「最早 tag 之后的每个
+# 已落日期段都有 tag」。端到端测试要测的是 bump 的行为，不是真实历史，
+# 所以直接在临时目录里造一个合法仓库：
+#   - 工作树原样拷过来（排除 .git）
+#   - git init 后提交为基线
+#   - 给 CHANGELOG 里每个已落日期的段打 tag；**当前版本故意不打**，
+#     这样第 1 步的 --tag-current 路径每次都会真跑一遍。
+mkdir -p "$WORK/repo"
 rsync -a --exclude '/.git/' "$HERE/" "$WORK/repo/"
 cd "$WORK/repo"
-# 本地未提交的改动在克隆里做一次性快照提交：bump 要求干净树，
-# 而这套测试的价值正是在提交前发现发布流程的问题。
-git add -A
-# 克隆与工作树完全一致时没有东西可提交——这正是本地已提交、树上干净的情况。
-git commit -qm "snapshot: 测试当前工作树" 2>/dev/null || true
+git init -q
 git config user.name "versioning-test"
 git config user.email "versioning-test@example.invalid"
+git checkout -q -b master
+git add -A
+git commit -qm "baseline: 测试基线"
+cur_for_tags=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/version/version.go)
+for v in $(grep '^## \[[0-9][0-9.]*\] - ' CHANGELOG.md | sed 's/^## \[\([^]]*\)\] - .*/\1/'); do
+  [ "$v" = "$cur_for_tags" ] && continue
+  git tag -a "v$v" -m "v$v"
+done
 
 die() { printf 'versioning: %s\n' "$*" >&2; exit 1; }
 
