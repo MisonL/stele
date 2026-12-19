@@ -28,6 +28,11 @@ SKILL_DIR="$AGENTS_HOME/skills/stele"
 BIN_DIR=${STELE_BIN_DIR:-$HOME/.local/bin}
 CLAUDE_SKILLS=${CLAUDE_SKILLS:-$HOME/.claude/skills}
 CODEX_SKILLS=${CODEX_SKILLS:-$HOME/.codex/skills}
+# skill 的内容随二进制内嵌，落点由 stele 自己解析；脚本只负责把上面这几个
+# 变量传下去（AGENTS_HOME / CLAUDE_SKILLS / CODEX_SKILLS 的覆盖才继续生效）。
+export STELE_SKILL_DIR="$SKILL_DIR"
+export STELE_CLAUDE_SKILLS="$CLAUDE_SKILLS"
+export STELE_CODEX_SKILLS="$CODEX_SKILLS"
 
 say() { printf '%s\n' "$*"; }
 run() {
@@ -58,13 +63,13 @@ if [ "$UNINSTALL" -eq 1 ]; then
   else
     say "  找不到 stele 二进制，无法移除规则段；可从仓库重新构建后运行 stele rules uninstall"
   fi
-  say "- 移除 skill 软链与目录"
-  for d in "$CLAUDE_SKILLS/stele" "$CODEX_SKILLS/stele"; do
-    if [ -L "$d" ]; then run rm -f "$d"; fi
-  done
-  if [ -d "$SKILL_DIR" ]; then
-    run rm -f "$SKILL_DIR/SKILL.md"
-    run rmdir "$SKILL_DIR" 2>/dev/null || true
+  say "- 移除 skill 与各 harness 的接入口"
+  if RB=$(rules_target); then
+    run "$RB" skill uninstall
+  else
+    # 二进制已经不在了（用户先删了程序再卸载配置）：只能提示手工清理。
+    say "  找不到 stele 二进制，请手动删除 $SKILL_DIR 以及"
+    say "  $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
   fi
   say "- 保留：$BIN_DIR/stele 与 ~/.stele（记忆在里面，需要彻底清理时手动删）"
   exit 0
@@ -84,13 +89,14 @@ say "- 安装二进制到 $BIN_DIR/stele"
 run mkdir -p "$BIN_DIR"
 run install -m 0755 "$HERE/stele" "$BIN_DIR/stele"
 
-say "- 安装 skill 到 $SKILL_DIR"
-run mkdir -p "$SKILL_DIR"
-run install -m 0644 "$HERE/skills/stele/SKILL.md" "$SKILL_DIR/SKILL.md"
-
-say "- 软链 skill 进各 harness（存在才链）"
-if [ -d "$CLAUDE_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CLAUDE_SKILLS/stele"; fi
-if [ -d "$CODEX_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CODEX_SKILLS/stele"; fi
+say "- 安装 skill 到 $SKILL_DIR 并接进各 harness（存在才接）"
+if [ "$DRY" -eq 1 ]; then
+  # dry-run 不要求二进制就位：全新 checkout 上也要能跑。
+  say "  [dry-run] stele skill install"
+else
+  RB=$(rules_target) || { echo "找不到 stele 二进制" >&2; exit 1; }
+  "$RB" skill install
+fi
 
 say "- 往共享主档插规则段（${RULES}）"
 if [ "$DRY" -eq 1 ]; then

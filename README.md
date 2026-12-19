@@ -41,18 +41,20 @@ curl -fsSLO https://github.com/MisonL/stele/releases/latest/download/SHA256SUMS
 # 2. 校验（macOS 用 shasum；Linux 换成 sha256sum -c -）
 grep ' stele-darwin-amd64$' SHA256SUMS | shasum -a 256 -c -
 
-# 3. 装二进制、写规则段（规则块内嵌在二进制里，不依赖别的）
+# 3. 装二进制、装 skill、写规则段（skill 与规则块都内嵌在二进制里，不依赖别的）
 mkdir -p ~/.local/bin
 install -m 0755 stele-darwin-amd64 ~/.local/bin/stele
+~/.local/bin/stele skill install        # skill 放到 ~/.agents/skills/stele，软链进已存在的 .claude/.codex
 ~/.local/bin/stele rules install        # 往 ~/.agents/AGENTS.md 插规则段，可重复执行
 
 # 4. 验证（确保 ~/.local/bin 在 PATH 里）
 stele version && stele doctor && stele ls
 ```
 
-skill 文件在仓库的 `skills/stele/SKILL.md`：只装二进制的可以手动拷到
-`~/.agents/skills/stele/SKILL.md`，或走下面的 `./install.sh` 一并装好并软链进
-已存在的 `~/.claude/skills`、`~/.codex/skills`。
+skill 的内容随二进制内嵌：`stele skill install` 把 `SKILL.md` 放到
+`~/.agents/skills/stele/`，并给已存在的 `~/.claude/skills`、`~/.codex/skills`
+建软链（Windows 上没有软链权限时退化为复制一份）。`status` 只读报告，
+`uninstall` 只删自己放下的东西。
 
 或者从源码构建（要 Go 1.25+）：
 
@@ -64,8 +66,8 @@ make                            # 构建带版本元数据的二进制
 stele ls
 ```
 
-规则段的插入/卸载由二进制自己完成（`stele rules install|uninstall|status`），
-不依赖宿主的 python3；规则块内嵌在二进制里，`install.sh` 只是壳。
+规则段与 skill 的安装/卸载都由二进制自己完成（`stele rules ...`、`stele skill ...`），
+不依赖宿主的 python3 或仓库文件；内容内嵌在二进制里，`install.sh` 只是壳。
 
 **退出码是契约**（脚本可以放心依赖）：
 `0` 成功；`1` 运行时失败（不存在、etag 不匹配、密钥被拦、doctor 阻断级）；
@@ -75,7 +77,7 @@ stele ls
 `install.sh` 只做三件事：
 
 1. 二进制放到 `~/.local/bin/stele`（`STELE_BIN_DIR` 可覆盖）
-2. `SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
+2. `stele skill install`：`SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
 3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
 它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
@@ -92,6 +94,7 @@ stele ls
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥、跨作用域同名、孤儿目录；发现问题 exit 1 |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
+| `stele skill install\|status\|uninstall` | 管理 Agent skill（内容随二进制内嵌；`--dry-run` 只打印计划） |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，

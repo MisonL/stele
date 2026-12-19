@@ -11,3 +11,4 @@
 | [0004](0004-rules-block-in-binary.md) | 规则段由二进制内嵌、幂等可逆 | 已采纳 |
 | [0005](0005-exit-codes.md) | 退出码是契约 | 已采纳 |
 | [0006](0006-versioning-and-changelog.md) | 版本号与 CHANGELOG 体系 | 已采纳 |
+| [0007](0007-skill-in-binary.md) | skill 由二进制内嵌、幂等可逆 | 已采纳 |

@@ -104,6 +104,8 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runSync(rest)
 	case "rules":
 		return c.runRules(rest)
+	case "skill":
+		return c.runSkill(rest)
 	case "write":
 		return c.usage("write 已拆成两个动词：新建用 stele add，更新用 stele edit")
 	default:

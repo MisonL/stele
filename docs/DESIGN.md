@@ -16,6 +16,7 @@ stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | 
 
 - 五个 harness 共用一份记忆：Claude Code、Codex、dsh/dsh-tui、omp、agy。
 - 安装 = 一个二进制 + 一个 `SKILL.md` + 一段全局规则。零配置文件生成。
+  `SKILL.md` 与规则段都随二进制内嵌（ADR 0004、0007），安装链不依赖仓库。
 - 冷启动 < 20ms，单文件二进制，纯标准库，无守护进程、无数据库、无网络。
 - 人手可以直接往目录里丢 `.md`，不需要「重建索引」这种仪式。
 
@@ -83,6 +84,8 @@ stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正
 stele rm   <id> [--scope project] --etag E
 stele find <关键词...> [--scope all] [--limit 8]
 stele doctor [--scope all]
+stele rules install|uninstall|status [--agents-file P]
+stele skill install|uninstall|status [--dry-run] [--json]
 stele version
 ```
 
