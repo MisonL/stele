@@ -14,9 +14,15 @@
 - `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
   exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
   存储（其余命令照旧在存储不可用时报错）。
+- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
+  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
+
+### Changed
 - `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
-  `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case，写操作的 JSON
-  增加 `action` 字段（`add`/`edit`/`rm`）。
+  `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
+  **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
+  `action` 字段（`add`/`edit`/`rm`）。
+
 
 ## [0.5.2] - 2026-12-19
 

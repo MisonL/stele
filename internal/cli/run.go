@@ -85,12 +85,30 @@ type ctx struct {
 	verb string
 }
 
+// checkHelpArgs 拒绝 help 后面的位置参数与未知 flag。
+// help 没有自己的选项，只有 -h/--help 两种写法。
+func (c *ctx) checkHelpArgs(args []string) int {
+	for _, a := range args {
+		switch a {
+		case "-h", "--help":
+		default:
+			return c.usage("help 不接受参数（收到了 %q）", a)
+		}
+	}
+	return 0
+}
+
 func (c *ctx) dispatch(argv []string) int {
 	if len(argv) == 0 {
 		return c.runLs(nil, true)
 	}
 	switch argv[0] {
 	case "help", "-h", "--help":
+		// help 也按命令解析：位置参数与未知 flag 是用法错误（2），
+		// 与 version / ls 的口径一致（此前 help 静默忽略，exit 0）。
+		if code := c.checkHelpArgs(argv[1:]); code != 0 {
+			return code
+		}
 		c.printHelp()
 		return 0
 	case "version", "-v", "--version":

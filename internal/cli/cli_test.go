@@ -562,7 +562,7 @@ func TestInvalidIDIsUsageError(t *testing.T) {
 	if code, _, errOut := runCLI(t, "", "add", "--title", "正常条目", "--when", "触发", "正文"); code != 0 {
 		t.Fatal(errOut)
 	}
-	// 注意 "." / ".." 会被归一成合法名字（".." → "...md"），按「不存在」处理；
+	// 注意 "." / ".." 会被归一成合法名字（".." → "..md"），按「不存在」处理；
 	// 这里测的是名字本身不合法的那一类。
 	for _, id := range []string{"", "a/b.md", "../../etc/passwd"} {
 		code, _, errOut := runCLI(t, "", "cat", id)
@@ -662,5 +662,21 @@ func TestMutationJSONCarriesAction(t *testing.T) {
 	}
 	if m["action"] != "rm" {
 		t.Fatalf("rm 的 action 应为 rm: %v", m)
+	}
+}
+
+// help 与其它命令一样按命令解析：位置参数与未知 flag 是用法错误（2）。
+func TestHelpRejectsExtraArgs(t *testing.T) {
+	for _, args := range [][]string{{"help", "extra"}, {"help", "--bogus"}, {"-h", "junk"}} {
+		code, _, errOut := runCLI(t, "", args...)
+		if code != 2 {
+			t.Fatalf("%v 应 exit 2，实际 %d（%s）", args, code, errOut)
+		}
+	}
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}} {
+		code, out, _ := runCLI(t, "", args...)
+		if code != 0 || !strings.Contains(out, "用法:") {
+			t.Fatalf("%v 应正常打印帮助: code=%d\n%s", args, code, out)
+		}
 	}
 }
