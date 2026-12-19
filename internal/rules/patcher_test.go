@@ -729,7 +729,11 @@ func TestPatchCRLFUninstallReinstallKeepsEOL(t *testing.T) {
 	if i < 0 || j < 0 {
 		t.Fatal("规则段没插进去")
 	}
-	if seg := again[i:j]; !strings.Contains(seg, "\r\n") {
+	seg := again[i:j]
+	if !strings.Contains(seg, "\r\n") {
 		t.Fatalf("卸载再装后规则段变成了 LF: %q", seg)
+	}
+	if strings.Contains(strings.ReplaceAll(seg, "\r\n", ""), "\n") {
+		t.Fatalf("卸载再装后规则段混进了裸 LF: %q", seg)
 	}
 }
