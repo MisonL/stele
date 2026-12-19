@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- `find`、`stele cat` 的「现有：…」列表、doctor 的跨作用域同名检查仍用 `List()`：
+  读不动的文件被静默跳过——检索结果少了文件却不报错，「没搜到」会被当成「不存在」。
+  现在这三处都改用 `ListDetailed()`：读不动的文件会被点名（`find` 报到 stderr 并返回 1）。
+- `doctor` 遇到读不了的记忆目录（权限掉了）会整体失败并报一句裸的 OS 错误，其它作用域
+  的体检没跑完。现在报 `dir_unreadable` 提示级并继续查完其余作用域。
 - 单个记忆文件读不动（权限不足、内容损坏）会让整个 `ls` 与 `doctor` 失败——一个坏文件让
   体检本身挂掉；`List` 的注释写着「doctor 会对 unreadable 单独报告」，但从来没有这个
   kind。现在读得动的照常列出，读不动的点名到 stderr 并返回非 0；doctor 新增 `unreadable`

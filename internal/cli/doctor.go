@@ -161,7 +161,10 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	}
 	res, err := sc.ListDetailed()
 	if err != nil {
-		return nil, err
+		// 目录读不了（权限掉了、信任坏了）不能让体检整体失败：其它作用域
+		// 还没查，提示级报出来才算「体检做完了」。
+		report(sc.Dir, "dir_unreadable", fmt.Sprintf("记忆目录读不了：%v（这一范围没被体检覆盖）", err))
+		return issues, nil
 	}
 	entries := res.Entries
 	// 读不动的文件：内容没被体检覆盖（密钥扫描也扫不到），要报出来。
@@ -284,10 +287,11 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 	type key struct{ id string }
 	seen := make(map[key]map[store.Kind]store.Entry)
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			continue
 		}
+		entries := res.Entries
 		for _, e := range entries {
 			k := key{strings.ToLower(e.ID())}
 			if seen[k] == nil {

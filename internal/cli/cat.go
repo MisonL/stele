@@ -197,19 +197,31 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 
 func listFiles(scopes []*store.Scope) string {
 	var names []string
+	var unreadable []string
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			continue
 		}
-		for _, e := range entries {
+		for _, e := range res.Entries {
 			names = append(names, e.ID())
 		}
+		for _, f := range res.Unreadable {
+			unreadable = append(unreadable, string(sc.Kind)+"/"+f)
+		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && len(unreadable) == 0 {
 		return "（暂无记忆）"
 	}
-	return strings.Join(names, ", ")
+	parts := []string{}
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	if len(unreadable) > 0 {
+		// 读不动的文件也要说：漏掉它们会让人以为「就这些了」。
+		parts = append(parts, fmt.Sprintf("（另有 %d 个读不动：%s）", len(unreadable), strings.Join(unreadable, ", ")))
+	}
+	return strings.Join(parts, "；")
 }
 
 func describeScopes(scopes []*store.Scope) string {

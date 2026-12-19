@@ -404,3 +404,83 @@ func TestCrossScopeDupReportsRealFileName(t *testing.T) {
 		t.Fatalf("应报出跨作用域同名:\n%s", out)
 	}
 }
+
+// 目录读不了（chmod 000）时 doctor 不能整体失败：要报 dir_unreadable（提示级）、
+// 其它作用域照常查完。
+func TestDoctorContinuesWhenScopeDirUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "ok.md"), []byte("---\ntitle: 全局\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(gdir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gdir, 0o700) })
+	code, out, errOut := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("读不了的目录是提示级，应 exit 0，实际 %d（%s）", code, errOut)
+	}
+	if !strings.Contains(out, "读不了") {
+		t.Fatalf("提示应说清读不了:\n%s", out)
+	}
+	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global", "--json")
+	if code != 0 {
+		t.Fatalf("json 模式同码，实际 %d（%s）", code, errOut)
+	}
+	if !strings.Contains(out, "dir_unreadable") {
+		t.Fatalf("json 里应有 dir_unreadable:\n%s", out)
+	}
+}
+
+// find 读不动的文件要报到 stderr 并返回非 0——不能静默少结果。
+func TestFindReportsUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "ok.md"), []byte("---\ntitle: 能读的\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(gdir, "locked.md")
+	if err := os.WriteFile(locked, []byte("---\ntitle: 读不动\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+
+	code, out, errOut := runCLI(t, "", "find", "正文", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("有读不动的文件时 find 应 exit 1，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "locked.md") {
+		t.Fatalf("stderr 应点名读不动的文件:\n%s", errOut)
+	}
+	if strings.Contains(errOut, "ok.md") {
+		t.Fatalf("能读的文件不该被点名:\n%s", errOut)
+	}
+	if !strings.Contains(out, "能读的") {
+		t.Fatalf("能读的条目应照常返回:\n%s", out)
+	}
+	// --json 的 stdout 必须仍是纯 JSON。
+	code, out, _ = runCLI(t, "", "find", "正文", "--scope", "global", "--json")
+	if code != 1 {
+		t.Fatalf("json 模式同码，实际 %d", code)
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("stdout 应是纯 JSON: %v\n%s", err, out)
+	}
+}
