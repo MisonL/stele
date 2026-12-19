@@ -737,3 +737,41 @@ func TestPatchCRLFUninstallReinstallKeepsEOL(t *testing.T) {
 		t.Fatalf("卸载再装后规则段混进了裸 LF: %q", seg)
 	}
 }
+
+// 混排主档（CRLF 与裸 LF 混在同一文件里）的接缝：纯函数拿不到「分隔空行原来
+// 归谁」的信息，卸载后可能与原文差一个尾终止符——这是包注释里写明的降级
+// （「宁可差一个空行，也不覆盖用户的新内容」）。文件级路径靠 .bak-stele 逐字节
+// 还原，见 TestApplyCRLFFileRoundTrip / TestUninstallRestoresBytesFromBackup。
+// 这里钉住纯函数路径上仍然成立的三条：用户内容不丢、装两次结果一样、卸完再装
+// 后用户文本仍在。
+func TestPatchMixedDocumentKeepsInvariants(t *testing.T) {
+	doc := "## 标题\r\n第一行\r\n\n裸 LF 行\n"
+	installed, action, changed, err := Patch(doc, DefaultBlock(), false)
+	if err != nil || !changed || action != ActionInserted {
+		t.Fatalf("首次安装应 inserted：action=%s changed=%v err=%v", action, changed, err)
+	}
+	if !strings.Contains(installed, "第一行") || !strings.Contains(installed, "裸 LF 行") {
+		t.Fatalf("安装后用户文本不该丢:\n%s", installed)
+	}
+	again, action, changed, _ := Patch(installed, DefaultBlock(), false)
+	if action != ActionAbsent || changed || again != installed {
+		t.Fatalf("装两次结果应一样：action=%s changed=%v", action, changed)
+	}
+	removed, action, _, _ := Patch(installed, DefaultBlock(), true)
+	if action != ActionRemoved {
+		t.Fatalf("卸载应 removed，实际 %s", action)
+	}
+	if !strings.Contains(removed, "第一行") || !strings.Contains(removed, "裸 LF 行") {
+		t.Fatalf("卸载后用户文本不该丢: %q", removed)
+	}
+	// 再装一次：幂等 + 内容完整（与第一次相比最多差分隔符的换行形态）。
+	reinstalled, action, _, _ := Patch(removed, DefaultBlock(), false)
+	if action != ActionInserted {
+		t.Fatalf("再装应 inserted，实际 %s", action)
+	}
+	for _, want := range []string{"第一行", "裸 LF 行", StartMarker, EndMarker} {
+		if !strings.Contains(reinstalled, want) {
+			t.Fatalf("再装后缺 %q:\n%s", want, reinstalled)
+		}
+	}
+}
