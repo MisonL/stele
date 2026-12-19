@@ -3,6 +3,21 @@
 ## [Unreleased]
 
 ### Fixed
+- 单个记忆文件读不动（权限不足、内容损坏）会让整个 `ls` 与 `doctor` 失败——一个坏文件让
+  体检本身挂掉；`List` 的注释写着「doctor 会对 unreadable 单独报告」，但从来没有这个
+  kind。现在读得动的照常列出，读不动的点名到 stderr 并返回非 0；doctor 新增 `unreadable`
+  （提示级），并说明这份文件的内容没被体检覆盖（密钥扫描也扫不到）。
+- `doctor` 把「记忆目录读不了」（路径不是目录、权限不足）当成「目录不存在」，报出
+  「记忆目录健康」——实际上一条都没扫（同一状态下 `ls` 是报错的）。现在区分
+  `os.IsNotExist` 与其它错误，后者报 `dir_unreadable`（提示级）。
+- `stele rules status` 只数规则段标记的个数、不看顺序：标记顺序颠倒时它说「规则段在
+  偏移 N」甚至提示「可插入规则段」，而 `rules install` 会拒绝改写——排查工具自相矛盾，
+  容易误判成「装好了」。现在 `Inspect` 也查顺序（顺序颠倒即视为主档被改坏），status 的
+  提示改成「install 会拒绝改写，请先手工检查」。
+- `doctor` 的跨作用域同名报告的是小写 id：大小写敏感的文件系统上文件叫 `Topic.md`，
+  报告里的 `topic` 照着根本找不到文件。现在报真实文件名与真实 id。
+
+### Changed
 - `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
   显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
 - 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
@@ -17,7 +32,6 @@
 - `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
   `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 
-### Changed
 - `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
   `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
   **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
