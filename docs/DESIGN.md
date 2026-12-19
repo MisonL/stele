@@ -18,6 +18,7 @@ stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | 
 - 安装 = 一个二进制 + 一个 `SKILL.md` + 一段全局规则。零配置文件生成。
   `SKILL.md` 与规则段都随二进制内嵌（ADR 0004、0007），安装链不依赖仓库。
 - 冷启动 < 20ms，单文件二进制，纯标准库，无守护进程、无数据库、无网络。
+  （设计目标 20ms；CI 的门禁放在 50ms——runner 更慢，按 20ms 卡会误报。）
 - 人手可以直接往目录里丢 `.md`，不需要「重建索引」这种仪式。
 
 **非目标**
@@ -209,7 +210,7 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 ## 11. 验收
 
-`verify.sh` 八步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。
+`verify.sh` 九步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原 → skill 往返。全部在临时目录里跑。
 
 `tests/acceptance.sh` 做隔离安装验收：在临时 HOME 里跑 `install.sh`，验证规则段注入位置
 （< 65536 字节）、skill 软链、`omp render-system` 的真实系统提示里同时出现规则与技能、

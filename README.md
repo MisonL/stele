@@ -159,18 +159,20 @@ when: 涉及生产发布或上线交接时触发
 
 **密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒，刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关等于没有防线。
 
-**单二进制，纯标准库，无网络。** 冷启动：Linux 容器 7ms、macOS 约 15–20ms（同一台机器上 `/bin/echo` 的进程启动基线约 12ms）；所有数据都是 `~/.stele` 下的 Markdown。
+**单二进制，纯标准库，无网络。** 冷启动：Linux 容器 7ms、macOS 约 15–20ms（同一台机器上 `/bin/echo` 的进程启动基线约 12ms）；所有数据都是 `~/.stele` 下的 Markdown。设计目标是 20ms 以内，`verify.sh` 的门禁放在 50ms——CI runner 更慢，按 20ms 卡会误报。
 
 ## 验收
 
 ```sh
 make all          # 格式、vet、单测、竞态、覆盖率、lint、构建
-make verify       # 八步仓库验收
+make verify       # 九步仓库验收
 make acceptance   # 隔离安装验收（假 HOME，不碰真实家目录）
 make docker       # Linux 容器专项（大小写碰撞、并行写、权限）
 ```
 
-`verify.sh` 八步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 规则段插入/幂等/卸载逐字节还原（走 Go 实现）。全部在临时目录里跑。
+`verify.sh` 九步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 规则段插入/幂等/卸载逐字节还原（走 Go 实现）→ skill 装/幂等/状态/卸载。全部在临时目录里跑。
+
+验收脚本需要 `python3`（冷启动计时与取 JSON 字段用；macOS 自带，Linux 与 CI runner 一般自带）；缺了会直接告诉你，而不是跑到一半报一句看不懂的错。
 
 贡献流程见 `CONTRIBUTING.md`；安全边界见 `SECURITY.md`；设计决定的来龙去脉见 `docs/adr/`。
 

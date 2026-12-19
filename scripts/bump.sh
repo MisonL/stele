@@ -138,6 +138,12 @@ fi
 
 # ---- 执行 ----
 
+# python3 用来改版本号与搬 CHANGELOG 段（纯 sed 做不了跨行搬段）。
+command -v python3 > /dev/null 2>&1 || {
+  printf 'bump.sh 需要 python3（改版本号与搬 CHANGELOG 段用）\n' >&2
+  exit 2
+}
+
 date_now=$(date -u +%Y-%m-%d)
 
 python3 - "$VERSION_FILE" "$CHANGELOG" "$current" "$target" "$date_now" <<'PY'

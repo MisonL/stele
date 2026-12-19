@@ -177,4 +177,28 @@ set -e
 assert_contains "$out" "没有" "错误信息要说清原因"
 ok "release-notes：与 CHANGELOG 同源，缺段时报错"
 
+# 版本号会被当成 awk 的正则：不校验的话 '.*' 会匹配到任意一段，
+# 「这版的发布说明」会变成另一个版本的。
+set +e
+out=$(./scripts/release-notes.sh '.*' 2>&1); rc=$?
+[ $rc -ne 0 ] || die "非法版本号应被拒绝（否则会被当成正则匹配到别的段）"
+assert_contains "$out" "三段式" "错误信息要说清版本号格式"
+out=$(./scripts/release-notes.sh 0.5 2>&1); rc=$?
+[ $rc -ne 0 ] || die "两段式版本号应被拒绝"
+set -e
+ok "release-notes：拒绝非三段式版本号"
+
+# --file：写到指定文件并在 stdout 打印路径（CI 的 body_path 用法）。
+notes_file=$(./scripts/release-notes.sh "v$new1" --file "$WORK/release-notes.md")
+[ "$notes_file" = "$WORK/release-notes.md" ] || die "--file 应打印写入的路径"
+[ -s "$WORK/release-notes.md" ] || die "--file 应写出内容"
+assert_contains "$(cat "$WORK/release-notes.md")" "测试条目：完整发布路径" "--file 的内容应与 CHANGELOG 同源"
+ok "release-notes：--file 写文件并打印路径"
+
+# 临时文件不能是可预测的固定名（可被同机其他用户预置软链）。
+if grep -q 'stele-release-notes\.\$\$' scripts/release-notes.sh; then
+  die "release-notes.sh 还在用可预测的临时文件名"
+fi
+ok "release-notes：临时文件用 mktemp"
+
 printf '\n版本体系端到端全部通过\n'

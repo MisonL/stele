@@ -113,7 +113,7 @@ fuzz:
 bench:
 	$(GO) test -run '^$$' -bench . -benchmem ./internal/cli ./internal/search
 
-## verify: 仓库自带的八步验收
+## verify: 仓库自带的九步验收
 verify:
 	./verify.sh
 

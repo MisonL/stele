@@ -25,6 +25,14 @@ export GOCACHE GOTMPDIR=${TMPDIR:-/tmp}
   exit 1
 }
 
+# python3 是验收脚本的硬依赖（冷启动计时与 JSON 取字段）：macOS 自带，
+# Linux 发行版一般自带，CI runner 也有。缺它就早说清楚，别让脚本在
+# 中途报一句看不懂的错。
+command -v python3 > /dev/null 2>&1 || {
+  printf 'verify.sh 需要 python3（冷启动计时与 JSON 取字段用）\n' >&2
+  exit 2
+}
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-verify.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
@@ -54,7 +62,9 @@ while [ $i -lt 20 ]; do "$WORK/stele" version > /dev/null; i=$((i + 1)); done
 end=$(python3 -c 'import time;print(int(time.time()*1000))')
 per=$(( (end - start) / 20 ))
 printf '  20 次平均 %s ms\n' "$per"
-[ "$per" -le 50 ] || die "冷启动太慢（${per}ms > 50ms）"
+# 门禁 50ms：设计目标是 20ms（README 的实测值），但 CI runner 更慢，
+# 按 20ms 卡会误报——目标与门禁的差写在 README 与 DESIGN 里。
+[ "$per" -le 50 ] || die "冷启动太慢（${per}ms > 50ms；设计目标 20ms）"
 
 # 用临时 STELE_HOME + 临时 git 仓库，完全隔离。
 export STELE_HOME="$WORK/home"
