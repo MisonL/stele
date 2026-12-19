@@ -383,8 +383,9 @@ func TestCrossScopeDupReportsRealFileName(t *testing.T) {
 	}
 	var payload struct {
 		Issues []struct {
-			Kind string `json:"kind"`
-			File string `json:"file"`
+			Kind   string `json:"kind"`
+			File   string `json:"file"`
+			Detail string `json:"detail"`
 		} `json:"issues"`
 	}
 	if err := json.Unmarshal([]byte(out), &payload); err != nil {
@@ -398,6 +399,9 @@ func TestCrossScopeDupReportsRealFileName(t *testing.T) {
 		found = true
 		if it.File != "Topic.md" {
 			t.Fatalf("应报真实文件名 Topic.md，实际 %q", it.File)
+		}
+		if !strings.Contains(it.Detail, "global/topic.md") {
+			t.Fatalf("Detail 应列出真实的文件名（global/topic.md），实际 %q", it.Detail)
 		}
 	}
 	if !found {
@@ -429,6 +433,9 @@ func TestDoctorContinuesWhenScopeDirUnreadable(t *testing.T) {
 	}
 	if !strings.Contains(out, "读不了") {
 		t.Fatalf("提示应说清读不了:\n%s", out)
+	}
+	if strings.Contains(out, "global//") {
+		t.Fatalf("目录的绝对路径不该拼在作用域前缀后面（global//tmp/...）:\n%s", out)
 	}
 	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global", "--json")
 	if code != 0 {

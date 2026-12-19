@@ -100,7 +100,12 @@ func (c *ctx) runDoctor(argv []string) int {
 		return 0
 	}
 	for _, item := range issues {
-		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
+		line := fmt.Sprintf("%s/%s: %s", item.Scope, item.File, item.Detail)
+		if filepath.IsAbs(item.File) {
+			// 目录读不了时 File 是绝对路径，拼成 global//tmp/... 不好看也没意义。
+			line = fmt.Sprintf("%s: %s", item.File, item.Detail)
+		}
+		fmt.Fprintln(c.out, line)
 	}
 	if len(issues) == 0 {
 		fmt.Fprintln(c.out, "记忆目录健康")
@@ -313,7 +318,7 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 		realFile := ""
 		for _, kind := range []store.Kind{store.KindProject, store.KindGlobal} {
 			if e, ok := byKind[kind]; ok {
-				etags = append(etags, string(kind)+"/"+e.ID()+" etag "+e.ETag)
+				etags = append(etags, string(kind)+"/"+e.File+" etag "+e.ETag)
 				if realFile == "" {
 					realFile = e.File
 				}
