@@ -51,7 +51,10 @@ func (c *ctx) runSync(argv []string) int {
 	dry := p.boolean("dry-run")
 
 	// 1. 密钥扫描：人手改的文件不受写入守卫保护，提交前必须再扫一遍。
-	files, secretHits := scanSyncSources(dir)
+	files, secretHits, scanErr := scanSyncSources(dir)
+	if scanErr != nil {
+		return c.fail("%v", scanErr)
+	}
 	if len(secretHits) > 0 {
 		fmt.Fprintln(c.errw, "错误: 拒绝同步，以下文件命中密钥规则（原文不展示）：")
 		for _, h := range secretHits {
@@ -70,7 +73,7 @@ func (c *ctx) runSync(argv []string) int {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
 		res.Init = true
 		if dry {
-			fmt.Fprintf(c.out, "[dry-run] 将在 %s 初始化 git 仓库\n", dir)
+			c.syncNote(p, "[dry-run] 将在 %s 初始化 git 仓库\n", dir)
 		} else {
 			if _, err := git(dir, "init", "-q"); err != nil {
 				return c.fail("git init 失败: %v", err)
@@ -103,9 +106,9 @@ func (c *ctx) runSync(argv []string) int {
 
 	// 4. 暂存并判断有没有变更。
 	if dry {
-		fmt.Fprintf(c.out, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
+		c.syncNote(p, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
 		if p.boolean("push") {
-			fmt.Fprintln(c.out, "[dry-run] 将推送到 origin")
+			c.syncNote(p, "[dry-run] 将推送到 origin\n")
 		}
 		return c.finishSync(res, p)
 	}
@@ -117,7 +120,7 @@ func (c *ctx) runSync(argv []string) int {
 		return c.fail("git add 失败: %v", err)
 	}
 	if isCleanIndex(dir) {
-		fmt.Fprintln(c.out, "没有变更，无需同步。")
+		c.syncNote(p, "没有变更，无需同步。\n")
 		return c.finishSync(res, p)
 	}
 
@@ -161,6 +164,15 @@ func (c *ctx) runSync(argv []string) int {
 	return c.finishSync(res, p)
 }
 
+// syncNote 打印进度说明：--json 时 stdout 必须是纯 JSON，说明文字走 stderr。
+func (c *ctx) syncNote(p *parsed, format string, args ...any) {
+	if p.boolean("json") {
+		fmt.Fprintf(c.errw, format, args...)
+		return
+	}
+	fmt.Fprintf(c.out, format, args...)
+}
+
 func (c *ctx) finishSync(res syncResult, p *parsed) int {
 	if p.boolean("json") {
 		return c.writeJSON(res)
@@ -171,18 +183,16 @@ func (c *ctx) finishSync(res syncResult, p *parsed) int {
 // scanSyncSources 列出 global 作用域要提交的文件，并做密钥扫描。
 // 只认顶层的 .md：sync 提交范围与扫描范围必须一致——
 // 若用 git add -A，则 notes.txt、子目录里未经扫描的文件会被一并提交。
-func scanSyncSources(dir string) ([]string, []struct {
-	file, rule string
-	line       int
-}) {
+func scanSyncSources(dir string) ([]string, []secretHit, error) {
 	var files []string
-	var hits []struct {
-		file, rule string
-		line       int
-	}
+	var hits []secretHit
+	var unreadable []string
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil // 还没建过全局目录：runSync 随后会 MkdirAll 建它（首次 sync 落一个只含 .gitignore 的初始提交，既有行为）
+		}
+		return nil, nil, fmt.Errorf("读取 %s 失败: %w", dir, err)
 	}
 	for _, e := range entries {
 		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.EqualFold(filepath.Ext(e.Name()), ".md") {
@@ -190,18 +200,82 @@ func scanSyncSources(dir string) ([]string, []struct {
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
+			// 读不动就报出来：静默跳过会让「已同步 N 个文件」变成假话，
+			// 而且这份文件从此既不提交也不扫描。
+			unreadable = append(unreadable, e.Name())
 			continue
 		}
 		files = append(files, e.Name())
 		if f, hit := guard.ScanSecrets(string(raw)); hit {
-			hits = append(hits, struct {
-				file, rule string
-				line       int
-			}{e.Name(), f.Rule, f.Line})
+			hits = append(hits, secretHit{file: e.Name(), rule: f.Rule, line: f.Line})
 		}
 	}
+	if len(unreadable) > 0 {
+		sort.Strings(unreadable)
+		return nil, nil, fmt.Errorf("有 %d 个记忆文件读不动，先修权限再同步：%s",
+			len(unreadable), strings.Join(unreadable, "、"))
+	}
 	sort.Strings(files)
-	return files, hits
+	return files, hits, nil
+}
+
+// secretHit 是一条密钥命中（只记规则与行号，绝不带原文）。
+type secretHit struct {
+	file, rule string
+	line       int
+}
+
+// redirectingGitVars 是会把 git 子命令指向「别的仓库/索引/对象库」的环境变量。
+// 它们的优先级高于 cmd.Dir：只设工作目录挡不住。git hook、部分 CI 与 agent 封装
+// 会导出这些变量，stele 必须自己清掉。
+//
+// 实测事故：带着指向用户仓库的 GIT_DIR/GIT_WORK_TREE 跑 stele sync，它会以
+// 「stele sync <时间>」为信息提交用户的无关仓库，还返回成功（越界 + 静默）。
+// 身份类变量（GIT_AUTHOR_* / GIT_COMMITTER_*）不清——那是用户想要的。
+var redirectingGitVars = map[string]bool{
+	"GIT_DIR":                          true,
+	"GIT_WORK_TREE":                    true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_NAMESPACE":                    true,
+	"GIT_PREFIX":                       true,
+	"GIT_CONFIG":                       true,
+	// config 注入家族：能把 core.hooksPath 之类指到外部目录，sync 时会执行
+	// 别人的钩子（任意代码执行）——和 GIT_DIR 是同一类优先级问题。
+	"GIT_CONFIG_COUNT":      true,
+	"GIT_CONFIG_PARAMETERS": true,
+	"GIT_TERMINAL_PROMPT":   true, // 下面统一追加成 0，先剔掉用户那份
+}
+
+// redirectingGitVarPrefixes 是带序号后缀的 config 注入变量
+// （GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0 ...）。
+var redirectingGitVarPrefixes = []string{"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
+
+func isRedirectingGitVar(name string) bool {
+	if redirectingGitVars[name] {
+		return true
+	}
+	for _, pre := range redirectingGitVarPrefixes {
+		if strings.HasPrefix(name, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// syncGitEnv 组装 git 子进程的环境：去掉重定向变量，并保持非交互。
+func syncGitEnv() []string {
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if isRedirectingGitVar(name) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "GIT_TERMINAL_PROMPT=0")
 }
 
 // git 在 dir 里跑一条 git 子命令，带超时。
@@ -210,8 +284,7 @@ func git(dir string, args ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	// 非交互，避免卡在凭据提示上。
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = syncGitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -229,6 +302,7 @@ func isCleanIndex(dir string) bool {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--quiet")
 	cmd.Dir = dir
+	cmd.Env = syncGitEnv()
 	err := cmd.Run()
 	return err == nil
 }

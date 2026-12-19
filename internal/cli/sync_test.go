@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -145,4 +147,191 @@ func TestSyncDoesNotCommitUnscannedFiles(t *testing.T) {
 	if !strings.Contains(files, "ok.md") {
 		t.Fatalf("应提交已扫描的 ok.md:\n%s", files)
 	}
+}
+
+// 真实事故（全仓库评审 P1-1）：带着指向用户仓库的 GIT_DIR/GIT_WORK_TREE 跑
+// stele sync，它会以「stele sync <时间>」为信息提交用户的无关仓库还返回成功。
+// git 子进程必须把重定向变量清掉，只作用在自己的仓库上。
+func TestSyncIgnoresGitEnvOverrides(t *testing.T) {
+	gitEnv(t)
+	home, work := setup(t)
+	if _, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "发版审批", "--when", "触发", "找小周。"); errOut != "" {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+
+	// 用户自己的仓库：有同名文件 README.md 与 .gitignore，且有一处未提交改动。
+	userRepo := filepath.Join(work, "userrepo")
+	if err := os.MkdirAll(userRepo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		// 测试自己也要清掉重定向变量：t.Setenv 设的 GIT_DIR/GIT_WORK_TREE
+		// 会把这里的 git log/status 也指到用户仓库去。
+		env := []string{"HOME=" + home}
+		for _, kv := range os.Environ() {
+			if name, _, _ := strings.Cut(kv, "="); name == "GIT_DIR" || name == "GIT_WORK_TREE" || name == "GIT_INDEX_FILE" {
+				continue
+			}
+			env = append(env, kv)
+		}
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run(userRepo, "init", "-q")
+	if err := os.WriteFile(filepath.Join(userRepo, "README.md"), []byte("我的 README\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userRepo, ".gitignore"), []byte(".stele.lock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(userRepo, "add", "-A")
+	run(userRepo, "commit", "-qm", "user commit")
+	before := run(userRepo, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(userRepo, "README.md"), []byte("用户自己的未提交改动\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 记忆里也放一个同名文件 README.md：旧实现会 git add 到用户索引里。
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "README.md"), []byte("# 记忆正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_DIR", filepath.Join(userRepo, ".git"))
+	t.Setenv("GIT_WORK_TREE", userRepo)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(userRepo, ".git", "index"))
+
+	code, out, errOut := runCLI(t, "", "sync")
+	if code != 0 {
+		t.Fatalf("sync 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+	// 用户仓库：HEAD 没动，未提交改动还在（没被提交）。
+	if got := run(userRepo, "rev-parse", "HEAD"); got != before {
+		t.Fatalf("用户仓库的 HEAD 被 stele 动了: %s -> %s", before, got)
+	}
+	if got := run(userRepo, "status", "--porcelain"); !strings.Contains(got, "README.md") {
+		t.Fatalf("用户仓库的未提交改动被提交掉了: %q", got)
+	}
+	// 记忆仓库：提交落在它自己身上。
+	if _, err := os.Stat(filepath.Join(gdir, ".git")); err != nil {
+		t.Fatalf("记忆目录里应有自己的 .git: %v", err)
+	}
+	if got := run(gdir, "log", "--oneline"); !strings.Contains(got, "stele sync") {
+		t.Fatalf("记忆仓库里应有 stele sync 的提交: %q", got)
+	}
+}
+
+// --json 时 stdout 必须是纯 JSON（说明文字走 stderr）——否则 `stele sync --json | jq`
+// 在最常见的「第二次没有变更」路径上直接解析失败。
+func TestSyncJSONStdoutIsPureJSON(t *testing.T) {
+	gitEnv(t)
+	_, _ = setup(t)
+	// 第一遍：真的提交。
+	code, out, _ := runCLI(t, "", "sync", "--json")
+	if code != 0 {
+		t.Fatalf("首次 sync --json 失败: code=%d\n%s", code, out)
+	}
+	var first map[string]any
+	if err := json.Unmarshal([]byte(out), &first); err != nil {
+		t.Fatalf("首次 sync --json 的 stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if first["committed"] != true {
+		t.Fatalf("首次应 committed=true: %v", first)
+	}
+	// 第二遍：没有变更——旧实现在 JSON 前面多打一行「没有变更，无需同步。」。
+	code, out, _ = runCLI(t, "", "sync", "--json")
+	if code != 0 {
+		t.Fatalf("再次 sync --json 失败: code=%d\n%s", code, out)
+	}
+	var second map[string]any
+	if err := json.Unmarshal([]byte(out), &second); err != nil {
+		t.Fatalf("无变更时 stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if second["committed"] != false {
+		t.Fatalf("无变更时应 committed=false: %v", second)
+	}
+	// dry-run 同理。
+	code, out, _ = runCLI(t, "", "sync", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("dry-run --json 失败: code=%d\n%s", code, out)
+	}
+	var dry map[string]any
+	if err := json.Unmarshal([]byte(out), &dry); err != nil {
+		t.Fatalf("dry-run 时 stdout 不是合法 JSON: %v\n%s", err, out)
+	}
+	if dry["dry_run"] != true {
+		t.Fatalf("dry-run 应 dry_run=true: %v", dry)
+	}
+}
+
+// 读不动的记忆文件不能让 sync 静默跳过：那样「已同步 N 个文件」是假的，
+// 这份文件也从此既不提交也不扫描。
+func TestSyncRefusesUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	gitEnv(t)
+	home, _ := setup(t)
+	if _, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "正常条目", "--when", "触发", "正文。"); errOut != "" {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	locked := filepath.Join(home, "global", "锁住的.md")
+	if err := os.WriteFile(locked, []byte("---\ntitle: 锁住\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Skipf("改不了权限: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o400) })
+
+	code, out, errOut := runCLI(t, "", "sync")
+	if code == 0 {
+		t.Fatalf("有读不动的文件时不该报成功:\n%s", out)
+	}
+	if !strings.Contains(errOut, "锁住的.md") {
+		t.Fatalf("错误信息应指出是哪个文件:\n%s", errOut)
+	}
+}
+
+// config 注入家族（GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_PARAMETERS）
+// 能把 core.hooksPath 指到外部目录，让 sync 执行别人的钩子——和 GIT_DIR 同一类
+// 优先级问题，必须一起清掉。
+func TestSyncIgnoresGitConfigEnvInjection(t *testing.T) {
+	gitEnv(t)
+	home, work := setup(t)
+	if _, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "发版审批", "--when", "触发", "找小周。"); errOut != "" {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	hooks := filepath.Join(work, "hooks")
+	if err := os.MkdirAll(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(work, "hook-ran")
+	script := filepath.Join(hooks, "post-commit")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", hooks)
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'core.hooksPath="+hooks+"'")
+
+	code, out, errOut := runCLI(t, "", "sync")
+	if code != 0 {
+		t.Fatalf("sync 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("外部 post-commit 钩子被执行了：config 注入变量没清干净")
+	}
+	_ = home
 }

@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- `stele sync` 继承会重定向或注入 git 配置的环境变量（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` / `GIT_COMMON_DIR` 等，以及 `GIT_CONFIG_COUNT` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`）：带着指向用户仓库的 `GIT_DIR` 跑 sync，它会以「stele sync <时间>」为信息提交用户的无关仓库、还返回成功；带 config 注入则能把 `core.hooksPath` 指到外部目录，sync 时执行别人的钩子。只设 `cmd.Dir` 挡不住（这些变量优先级更高），现在 git 子进程一律清掉它们（身份类 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 不清）。
+- `stele sync --json` 的 stdout 不是合法 JSON：无变更、dry-run、首次初始化三条路径都会在 JSON 前面多打一行说明文字（`stele sync --json | jq` 在最常见的第二次同步上直接解析失败）。说明文字改走 stderr。
+- `stele sync` 静默跳过读不动的记忆文件：`os.ReadFile` 失败就 `continue`，于是「已同步 N 个文件」变成假话，这份文件从此既不提交也不扫描。现在报错并列出文件名（sync 之前先修权限）。
 - `scripts/bump.sh` 的分支守卫被 `--tag` 绕过：守卫写成 `case "${MAKE_TAG}${GIT_ALLOW_ANY_BRANCH:-}" in 1*)`，`--tag` 时串是 `"1"` 直接跳过检查，而 `GIT_ALLOW_ANY_BRANCH=1` 时串是 `"01"` 反而仍被拒——正反都反了。功能分支上 `bump PATCH --tag` 能真的切版本、打 tag，而提示还写着「推 master」。现在守卫独立判断，逃生口真的能用；`tests/versioning.sh` 补了这两条拒绝/放行路径。
 - `scripts/changelog-audit.sh` 用 bash 专有的 `$'\n'` 取第一个 tag：Ubuntu 的 `/bin/sh`（dash）下不展开，把整个 tag 列表当成一个版本号，于是「已发布但没打 tag」被放过。`release.yml` 在 ubuntu 上跑的发版门禁因此假绿，而 CI 里只有 macOS job 跑 `make versioning`（macOS 的 sh 是 bash，测不出来）。改成 POSIX 写法，ubuntu 的 test job 补跑 `make versioning`。
 - `tests/acceptance.sh` 不清理调用者环境里的落点开关（`AGENTS_HOME` 等，install.sh 的公开开关，优先级高于 HOME）：残留一个就会让隔离验收把规则段写进真实 `~/.agents/AGENTS.md`，而且中途 `die` 时不会走卸载、残留留在那儿。脚本开头显式 `unset` 全部落点开关。
