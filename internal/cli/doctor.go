@@ -44,6 +44,10 @@ var advisoryKinds = map[string]bool{
 	"cross_scope_dup": true,
 	// 别的仓库的记忆目录：只要当前仓库的目录没问题，别人的目录不是健康问题。
 	"orphan_project": true,
+	// 读不动的记忆文件与目录：体检没覆盖到它们（密钥扫描也扫不到），
+	// 但这不是「记忆坏了」——报出来让人修权限即可，不该让 doctor 恒红。
+	"unreadable":     true,
+	"dir_unreadable": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -96,7 +100,13 @@ func (c *ctx) runDoctor(argv []string) int {
 		return 0
 	}
 	for _, item := range issues {
-		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
+		line := fmt.Sprintf("%s/%s: %s", item.Scope, item.File, item.Detail)
+		if filepath.IsAbs(item.File) {
+			// 目录读不了时 File 是绝对路径，拼成 global//tmp/... 不好看也没意义。
+			line = fmt.Sprintf("%s: %s", item.File, item.Detail)
+		}
+		// 整行转义：文件名、标题都来自用户写的内容，可能带 ANSI 序列。
+		fmt.Fprintln(c.out, displayName(line))
 	}
 	if len(issues) == 0 {
 		fmt.Fprintln(c.out, "记忆目录健康")
@@ -120,19 +130,52 @@ func (c *ctx) runDoctor(argv []string) int {
 	return 0
 }
 
+// parentIsNotDir 判断记忆目录的上级路径是否存在但不是目录。
+// 这时 stat 记忆目录本身会失败，且错误常常被映射成「不存在」（Windows 上尤其如此）。
+func parentIsNotDir(dir string) bool {
+	parent := filepath.Dir(dir)
+	fi, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	return !fi.IsDir()
+}
+
 // checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。
 func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
-	if fi, err := os.Stat(sc.Dir); err != nil || !fi.IsDir() {
-		return nil, nil
-	}
-	entries, err := sc.List()
-	if err != nil {
-		return nil, err
-	}
-
 	issues := make([]doctorIssue, 0)
 	report := func(file, kind, detail string) {
 		issues = append(issues, doctorIssue{Scope: string(sc.Kind), File: file, Kind: kind, Detail: detail})
+	}
+
+	if fi, err := os.Stat(sc.Dir); err != nil {
+		// 目录读不了（权限不足、路径不是目录等）不是「目录不存在」——此前一律
+		// 当成没有记忆目录，体检报「记忆目录健康」，实际上一条都没扫。
+		switch {
+		case !os.IsNotExist(err):
+			report(sc.Dir, "dir_unreadable", fmt.Sprintf("记忆目录读不了：%v（这一范围没被体检覆盖）", err))
+		case parentIsNotDir(sc.Dir):
+			// Windows 上 stat("<普通文件>/global") 报的是 ERROR_PATH_NOT_FOUND，
+			// Go 把它映射成 ErrNotExist——只看错误码会漏掉「上级路径不是目录」
+			// 这种真实故障（父路径存在但不是目录）。
+			report(sc.Dir, "dir_unreadable", "记忆目录读不了：上级路径不是目录（这一范围没被体检覆盖）")
+		}
+		return issues, nil
+	} else if !fi.IsDir() {
+		report(sc.Dir, "dir_unreadable", "记忆目录路径不是目录")
+		return issues, nil
+	}
+	res, err := sc.ListDetailed()
+	if err != nil {
+		// 目录读不了（权限掉了、信任坏了）不能让体检整体失败：其它作用域
+		// 还没查，提示级报出来才算「体检做完了」。
+		report(sc.Dir, "dir_unreadable", fmt.Sprintf("记忆目录读不了：%v（这一范围没被体检覆盖）", err))
+		return issues, nil
+	}
+	entries := res.Entries
+	// 读不动的文件：内容没被体检覆盖（密钥扫描也扫不到），要报出来。
+	for _, name := range res.Unreadable {
+		report(name, "unreadable", "记忆文件读不动（权限或内容损坏）；它的内容没被体检覆盖，先修好权限再体检")
 	}
 
 	// 保留名与改名残留不会被 List 收录，这里单独点出来。
@@ -142,11 +185,11 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 				continue
 			}
 			if strings.HasPrefix(de.Name(), trashPrefix) {
-				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if strings.HasPrefix(de.Name(), tmpPrefix) {
-				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
@@ -214,6 +257,10 @@ func badNameReason(name, stem string) string {
 	switch {
 	case guard.IsReservedName(name):
 		return "文件名是 v0.1 的索引保留名，不会被当作记忆"
+	case guard.IsWindowsDeviceName(name):
+		return "文件名是 Windows 保留设备名：在 Unix 上能用，拿到 Windows 上用不了（建议改名）"
+	case guard.HasControlChar(name):
+		return "文件名含控制字符：终端里会显示成乱码或被注入转义序列（建议改名）"
 	case len([]rune(stem)) > guard.SlugLimit:
 		return fmt.Sprintf("文件名超过 %d 字（当前 %d 字）", guard.SlugLimit, len([]rune(stem)))
 	case strings.ContainsAny(stem, " \t"):
@@ -250,10 +297,11 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 	type key struct{ id string }
 	seen := make(map[key]map[store.Kind]store.Entry)
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			continue
 		}
+		entries := res.Entries
 		for _, e := range entries {
 			k := key{strings.ToLower(e.ID())}
 			if seen[k] == nil {
@@ -263,16 +311,22 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 		}
 	}
 	var out []doctorIssue
-	for k, byKind := range seen {
+	for _, byKind := range seen {
 		if len(byKind) < 2 {
 			continue
 		}
 		detail := "跨作用域同名会强制消歧（cat 报歧义，写操作必须指定作用域）"
 		sameContent := true
 		var etags []string
+		// 用磁盘上的真实文件名与真实 id：此前报的是小写 id，在大小写敏感的
+		// 文件系统上照着它找不到文件（文件叫 T.md，id 是 T）。
+		realFile := ""
 		for _, kind := range []store.Kind{store.KindProject, store.KindGlobal} {
 			if e, ok := byKind[kind]; ok {
-				etags = append(etags, string(kind)+"/"+k.id+" etag "+e.ETag)
+				etags = append(etags, string(kind)+"/"+e.File+" etag "+e.ETag)
+				if realFile == "" {
+					realFile = e.File
+				}
 			}
 		}
 		for i := 1; i < len(etags); i++ {
@@ -285,7 +339,7 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 		}
 		out = append(out, doctorIssue{
 			Scope:  "all",
-			File:   k.id,
+			File:   realFile,
 			Kind:   "cross_scope_dup",
 			Detail: detail + "：" + strings.Join(etags, "；"),
 		})

@@ -177,4 +177,53 @@ set -e
 assert_contains "$out" "没有" "错误信息要说清原因"
 ok "release-notes：与 CHANGELOG 同源，缺段时报错"
 
+# 版本号会被当成 awk 的正则：不校验的话 '.*' 会匹配到任意一段，
+# 「这版的发布说明」会变成另一个版本的。
+set +e
+out=$(./scripts/release-notes.sh '.*' 2>&1); rc=$?
+[ $rc -ne 0 ] || die "非法版本号应被拒绝（否则会被当成正则匹配到别的段）"
+assert_contains "$out" "三段式" "错误信息要说清版本号格式"
+out=$(./scripts/release-notes.sh 0.5 2>&1); rc=$?
+[ $rc -ne 0 ] || die "两段式版本号应被拒绝"
+# 四段式：只有逐段数字检查挡不住（前三段都是数字），必须靠「正好三段」那一条。
+out=$(./scripts/release-notes.sh 0.5.2.1 2>&1); rc=$?
+[ $rc -ne 0 ] || die "四段式版本号应被拒绝"
+assert_contains "$out" "三段式" "四段式的报错应说清版本号格式（而不是找不到段）"
+set -e
+ok "release-notes：拒绝非三段式版本号"
+
+# --file：写到指定文件并在 stdout 打印路径（CI 的 body_path 用法）。
+notes_file=$(./scripts/release-notes.sh "v$new1" --file "$WORK/release-notes.md")
+[ "$notes_file" = "$WORK/release-notes.md" ] || die "--file 应打印写入的路径"
+[ -s "$WORK/release-notes.md" ] || die "--file 应写出内容"
+assert_contains "$(cat "$WORK/release-notes.md")" "测试条目：完整发布路径" "--file 的内容应与 CHANGELOG 同源"
+ok "release-notes：--file 写文件并打印路径"
+
+# 临时文件必须建在 TMPDIR 里（mktemp 的行为）——固定名 /tmp/stele-release-notes.$$
+# 不认 TMPDIR：TMPDIR 不可写时它照样能写 /tmp，这里就要它失败。
+ro_tmp="$WORK/readonly-tmp"
+mkdir -p "$ro_tmp"
+if [ "$(id -u)" = "0" ]; then
+  # root 不受目录权限限制，mktemp 照样成功——这条断言在 root 下测不了。
+  printf '  跳过只读 TMPDIR 用例（root 不受目录权限限制）\n'
+  rm -rf "$ro_tmp"
+  ro_tmp=""
+fi
+if [ -n "$ro_tmp" ]; then
+  chmod 500 "$ro_tmp"
+fi
+if [ -n "$ro_tmp" ]; then
+  set +e
+  out=$(TMPDIR="$ro_tmp" ./scripts/release-notes.sh 0.5.2 2>&1); rc=$?
+  set -e
+  chmod 700 "$ro_tmp" 2>/dev/null || true
+  [ $rc -ne 0 ] || die "TMPDIR 不可写时 release-notes.sh 应失败（说明没用到 mktemp）"
+  assert_contains "$out" "临时文件" "失败原因要说清是临时文件"
+fi
+# 另外保留一条静态检查：脚本里不该再出现可预测的固定名。
+if grep -q 'stele-release-notes\.\$\$' scripts/release-notes.sh; then
+  die "release-notes.sh 还在用可预测的临时文件名"
+fi
+ok "release-notes：临时文件用 mktemp（行为断言）"
+
 printf '\n版本体系端到端全部通过\n'

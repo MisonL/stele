@@ -46,13 +46,17 @@ func (c *ctx) runFind(argv []string) int {
 		entry store.Entry
 	}
 	var candidates []candidate
+	var unreadable []string
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		for _, e := range entries {
+		for _, e := range res.Entries {
 			candidates = append(candidates, candidate{scope: sc, entry: e})
+		}
+		for _, f := range res.Unreadable {
+			unreadable = append(unreadable, string(sc.Kind)+"/"+f)
 		}
 	}
 
@@ -92,15 +96,31 @@ func (c *ctx) runFind(argv []string) int {
 		})
 	}
 
+	if len(unreadable) > 0 {
+		// 检索结果里少了读不动的文件，就必须说：否则「没搜到」会被当成
+		// 「不存在」。名单走 stderr（--json 的 stdout 必须是纯 JSON）。
+		for _, name := range unreadable {
+			fmt.Fprintf(c.errw, "读取失败: %s（权限或内容损坏，未纳入检索）\n", name)
+		}
+	}
 	if p.boolean("json") {
-		return c.writeJSON(results)
+		if code := c.writeJSON(results); code != 0 {
+			return code
+		}
+		if len(unreadable) > 0 {
+			return 1
+		}
+		return 0
 	}
 	for _, r := range results {
-		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, r.ID, r.Title)
+		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, displayName(r.ID), displayName(r.Title))
 		if r.When != "" {
-			line += " — " + r.When
+			line += " — " + displayName(r.When)
 		}
 		fmt.Fprintln(c.out, line)
+	}
+	if len(unreadable) > 0 {
+		return 1
 	}
 	return 0
 }

@@ -18,6 +18,7 @@ stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | 
 - 安装 = 一个二进制 + 一个 `SKILL.md` + 一段全局规则。零配置文件生成。
   `SKILL.md` 与规则段都随二进制内嵌（ADR 0004、0007），安装链不依赖仓库。
 - 冷启动 < 20ms，单文件二进制，纯标准库，无守护进程、无数据库、无网络。
+  （设计目标 20ms；CI 的门禁放在 50ms——runner 更慢，按 20ms 卡会误报。）
 - 人手可以直接往目录里丢 `.md`，不需要「重建索引」这种仪式。
 
 **非目标**
@@ -125,6 +126,8 @@ v0.2 会报「etag 不匹配」——看起来是 etag 过期，实际是**改�
 - **add 预防**：写入成功但另一作用域已有同名条目时，当场提示一次——歧义是在这里制造的，
   也应该在这里说，而不是等下次 `cat` 撞墙。
 - **doctor 兜底**：`cross_scope_dup` 报告所有跨作用域同名（内容相同时建议删一份）；
+  读不动的记忆文件（`unreadable`）与读不了的记忆目录（`dir_unreadable`）也要报出来——
+  体检没覆盖到它们（密钥扫描同样扫不到），静默跳过等于假装扫过了；
   `id_collision` 报告大小写敏感文件系统上 `foo.md` 与 `foo.MD` 映射成同一 id 的静默遮蔽。
 
 为什么不用别的方案：
@@ -154,6 +157,13 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
 - 写盘前扫 17 类凭证正则，命中即拒，**无绕过开关**。
 - 自动剥离 `<private>...</private>`。
 - 文件名只允许单段 `*.md`（大小写不敏感地排除 `MEMORY.md` 之类保留名）；逐级 `Lstat` 拒绝软链文件写入（允许记忆目录本身是软链）。
+- 文件名里不许有控制字符，也不许用 Windows 保留设备名（`NUL.md`、`CON.md`、`COM1.md`…，
+  按第一个点判断，所以 `NUL.tar.gz.md` 也不行）：前者会把终端搅乱，后者拿到 Windows 上
+  根本用不了。写路径直接拒绝（用法错误）。**读路径允许**已经存在的这类文件——拒读会让
+  记忆既读不到也删不掉，更会让密钥扫描静默跳过它们；`doctor` 把它们报成 `bad_name`
+  提示级。`ls` 看不见的文件（`.stele-trash-*` 这类中间态）则读不到。
+- 打印到终端前把控制字符转成 `\xNN`：文件名与标题都是用户写的内容，不能让它们
+  带着 ANSI 序列进终端。
 - 权限：目录 `0700`，文件 `0600`；原子写（临时文件 + `fsync` + `rename`）。
 - `add` 在目录锁内完成「查重名 → 落盘」，并发不会产生两个同名文件。
 - **假定本地文件系统**：`flock` 在 NFS/SMB 上语义不可靠；把 `~/.stele` 放到网络家目录时，
@@ -185,7 +195,8 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 ```
 
 - 只同步 `global` 作用域。project 记忆属于具体仓库，不进个人同步仓库。
-- 首次运行会 `git init` 并写 `.gitignore`（忽略 `.stele.lock`、`*.tmp`、`.stele-rename-*`）。
+- 首次运行会 `git init` 并写 `.gitignore`（忽略 `.stele.lock`、`.stele-tmp-*`、`.stele-trash-*`——
+  与实现里真正产生的临时文件前缀一致）。
 - **提交前对全部文件做密钥扫描**：CLI 写入已经拦过，但人手改的文件绕过了那条路。
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
@@ -209,7 +220,7 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 ## 11. 验收
 
-`verify.sh` 八步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。
+`verify.sh` 九步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原 → skill 往返。全部在临时目录里跑。
 
 `tests/acceptance.sh` 做隔离安装验收：在临时 HOME 里跑 `install.sh`，验证规则段注入位置
 （< 65536 字节）、skill 软链、`omp render-system` 的真实系统提示里同时出现规则与技能、

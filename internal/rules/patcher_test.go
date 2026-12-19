@@ -922,3 +922,31 @@ func TestApplyDryRunRejectsUnwritableAncestor(t *testing.T) {
 		}
 	}
 }
+
+// Inspect（rules status）与 Patch（rules install）必须对同一份主档给出一致判断：
+// 标记顺序颠倒时 install 会拒绝改写，status 不能还说「规则段在」。
+func TestInspectDetectsReversedMarkers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	body := "# 主档\n\n" + EndMarker + "\n规则内容\n" + StartMarker + "\n\n尾部\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Present {
+		t.Fatal("顺序颠倒时不该认为规则段存在")
+	}
+	if !st.Corrupt {
+		t.Fatal("顺序颠倒属主档被改坏")
+	}
+	if !strings.Contains(st.Message, "顺序颠倒") {
+		t.Fatalf("状态信息应说明顺序颠倒: %q", st.Message)
+	}
+	// install 也要拒绝（两边判断一致）。
+	if _, _, _, err := Patch(body, "规则内容", false); err == nil {
+		t.Fatal("顺序颠倒时 Patch 应拒绝改写")
+	}
+}

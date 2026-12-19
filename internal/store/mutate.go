@@ -104,6 +104,10 @@ type Result struct {
 	Renamed bool
 }
 
+// ErrInvalidTitle 表示标题生成的记忆文件名不合法（Windows 保留设备名、控制字符、
+// 保留名）。这是用法问题（换个标题就行），不是运行时故障。
+var ErrInvalidTitle = errors.New("标题不合法")
+
 // Add 在目录锁内完成「挑名字 → 落盘」，绝不覆盖已有文件。
 func (sc *Scope) Add(req AddRequest) (*Result, error) {
 	title := strings.TrimSpace(req.Title)
@@ -147,14 +151,17 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 	if _, err := os.Stat(sc.Dir); errors.Is(err, os.ErrNotExist) {
 		return nil, ErrFileNotExists
 	}
-	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
-		return nil, err
-	}
 	lock, err := acquireLock(sc.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("获取锁失败: %w", err)
 	}
 	defer lock.release()
+
+	// 软链检查在锁内做（与 Add 一致）：锁外检查后再取锁，中间文件可能被换成
+	// 软链——那就是一个 TOCTOU 窗口。
+	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
+		return nil, err
+	}
 
 	current, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -215,7 +222,10 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 	// 改标题时先把旧文件挪成一个点文件（List 跳过 . 前缀），再写新文件，最后删点文件。
 	// 这样任一时刻读侧最多看到一条记忆；进程死在中间也只剩一个点文件，
 	// 而不是「新旧两条同名内容」这种会诱发歧义的状态。
-	trash := filepath.Join(sc.Dir, ".stele-trash-"+file)
+	trash, err := sc.pickTrashName(file)
+	if err != nil {
+		return nil, err
+	}
 	if err := atomicfile.Replace(path, trash); err != nil {
 		return nil, fmt.Errorf("改名失败：无法移动旧文件 %s: %w", file, err)
 	}
@@ -229,15 +239,33 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 	return &Result{File: target, ETag: ETag([]byte(content)), Renamed: true}, nil
 }
 
+// pickTrashName 给改名的中间态找一个不存在的点文件路径。
+// 上次崩溃留下的 .stele-trash-<file> 是还在的旧内容：直接覆盖它，那份内容
+// 就没了（doctor 会报残留，但内容已经没了）。所以这里加后缀避开它。
+func (sc *Scope) pickTrashName(file string) (string, error) {
+	base := filepath.Join(sc.Dir, ".stele-trash-"+file)
+	if _, err := os.Lstat(base); errors.Is(err, os.ErrNotExist) {
+		return base, nil
+	} else if err != nil {
+		return "", fmt.Errorf("检查改名中间态 %s 失败: %w", base, err)
+	}
+	for i := 1; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s.%d", base, i)
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			return candidate, nil
+		} else if err != nil {
+			return "", fmt.Errorf("检查改名中间态 %s 失败: %w", candidate, err)
+		}
+	}
+	return "", fmt.Errorf("改名中间态 %s 已被占满，无法改名；请手工清理该目录下的 .stele-trash-* 残留", base)
+}
+
 // Remove 校验 etag 后删除文件。
 func (sc *Scope) Remove(file, etag string) (*Result, error) {
 	if err := validateReadName(file); err != nil {
 		return nil, err
 	}
 	path := sc.FilePath(file)
-	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
-		return nil, err
-	}
 	if _, err := os.Stat(sc.Dir); errors.Is(err, os.ErrNotExist) {
 		return nil, ErrFileNotExists
 	}
@@ -246,6 +274,11 @@ func (sc *Scope) Remove(file, etag string) (*Result, error) {
 		return nil, fmt.Errorf("获取锁失败: %w", err)
 	}
 	defer lock.release()
+
+	// 软链检查在锁内做（与 Add、Edit 一致）：避免检查与操作之间的 TOCTOU 窗口。
+	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
+		return nil, err
+	}
 
 	current, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -276,8 +309,13 @@ func (sc *Scope) pickName(title, exclude string) (string, error) {
 		if i > 1 {
 			name = fmt.Sprintf("%s-%d.md", base, i)
 		}
-		if guard.ValidateFileName(name) != nil {
-			continue
+		if err := guard.ValidateFileName(name); err != nil {
+			// 名字本身不合法（Windows 保留设备名、控制字符、保留名）时不能静默
+			// 换下一个槽位（NUL → NUL-2.md）：那会造出与标题对不上的文件，
+			// 而且「NUL」这份记忆永远 cat 不到。直接告诉调用方，并说清
+			// 用户输入的标题实际落成了哪个文件名。
+			return "", fmt.Errorf("%w: 标题 %q 落成的文件名 %s 不合法（%v）；请换个标题",
+				ErrInvalidTitle, title, name, err)
 		}
 		if name == exclude {
 			return name, nil

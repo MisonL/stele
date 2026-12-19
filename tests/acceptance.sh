@@ -21,6 +21,22 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
   exit 1
 }
 
+# Go 的缓存目录可能已有值却不可写（外置盘、只读挂载），探测不可写就换临时目录。
+# verify.sh 有同样的探测，验收脚本此前没有——GOCACHE 指到只读目录时第 1 步就挂。
+cache=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
+if [ -z "$cache" ] || ! ( mkdir -p "$cache" 2>/dev/null && [ -w "$cache" ] ); then
+  cache=${TMPDIR:-/tmp}/stele-gocache
+  mkdir -p "$cache" 2>/dev/null || true
+fi
+GOCACHE=$cache
+export GOCACHE GOTMPDIR=${TMPDIR:-/tmp}
+
+# python3 是硬依赖（洗基线与对照哈希用）：缺了就早说清楚。
+command -v python3 > /dev/null 2>&1 || {
+  printf 'acceptance.sh 需要 python3（基线清洗与对照用）\n' >&2
+  exit 2
+}
+
 REAL_AGENTS="$HOME/.agents/AGENTS.md"
 
 # macOS 是 shasum -a 256，Linux 是 sha256sum；两者都取全 64 位比较。

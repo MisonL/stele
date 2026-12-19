@@ -91,15 +91,23 @@ func (sc *Scope) FilePath(file string) string {
 
 // List 扫描目录里的记忆文件，按 mtime 倒序（最近的在前），同时间按文件名升序。
 // 目录里任何 *.md（保留名除外）都是一条记忆，没有索引需要对齐。
+// 读不动的文件被跳过（详见 ListDetailed）；要发现它们就用 ListDetailed。
 func (sc *Scope) List() ([]Entry, error) {
+	entries, _, err := sc.list()
+	return entries, err
+}
+
+// list 是 List 的内部实现：额外返回读不动的文件名。
+func (sc *Scope) list() ([]Entry, []string, error) {
 	dirents, err := os.ReadDir(sc.Dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, fmt.Errorf("读取记忆目录失败: %w", err)
+		return nil, nil, fmt.Errorf("读取记忆目录失败: %w", err)
 	}
 	entries := make([]Entry, 0, len(dirents))
+	var unreadable []string
 	for _, de := range dirents {
 		name := de.Name()
 		if de.IsDir() || strings.HasPrefix(name, ".") || !guard.IsMemoryName(name) {
@@ -107,11 +115,13 @@ func (sc *Scope) List() ([]Entry, error) {
 		}
 		entry, err := sc.readEntry(name)
 		if err != nil {
-			// 单个文件读不动（权限/损坏）不该让整个列表失败；
-			// doctor 会对 unreadable 单独报告。
-			if !errors.Is(err, ErrNotMemory) {
-				return nil, err
+			// 单个文件读不动（权限/损坏）不该让整个列表失败——一个坏文件不该让
+			// ls 与 doctor 一起挂掉。但也不能静默吞掉：文件名单独收集起来，
+			// 由调用方报出去（doctor 报 unreadable，ls 警告并返回非 0）。
+			if errors.Is(err, ErrNotMemory) {
+				continue
 			}
+			unreadable = append(unreadable, name)
 			continue
 		}
 		entries = append(entries, *entry)
@@ -122,7 +132,24 @@ func (sc *Scope) List() ([]Entry, error) {
 		}
 		return entries[i].File < entries[j].File
 	})
-	return entries, nil
+	sort.Strings(unreadable)
+	return entries, unreadable, nil
+}
+
+// ListResult 是一次列举的完整结果：读得到的条目，加上读不动的文件名。
+type ListResult struct {
+	Entries    []Entry
+	Unreadable []string
+}
+
+// ListDetailed 列出记忆，并单独给出读不动的文件（权限不足、内容损坏等）。
+// 单个文件读不动不算整个列表失败——但必须能被发现，否则「列全了」是假的。
+func (sc *Scope) ListDetailed() (ListResult, error) {
+	entries, unreadable, err := sc.list()
+	if err != nil {
+		return ListResult{}, err
+	}
+	return ListResult{Entries: entries, Unreadable: unreadable}, nil
 }
 
 // Read 读取单个记忆文件。
@@ -174,6 +201,15 @@ func validateReadName(name string) error {
 	switch {
 	case name == "":
 		return fmt.Errorf("%w: 文件名为空", guard.ErrInvalidName)
+	case strings.HasPrefix(name, "."):
+		// 点开头的是 stele 自己的中间态（.stele-trash-*、.stele-tmp-*）与隐藏文件：
+		// ls 看不见它们，却能被 cat 读到、还能被 edit——这类要拒。
+		//
+		// 控制字符与 Windows 保留设备名反而**不能**在读路径拒：它们可能是写路径
+		// 还没收紧时落下的、或用户手写的文件。读路径拒掉它们会让记忆既读不到
+		// 也删不掉，更糟的是 doctor 的密钥扫描会静默跳过它们。这类名字由 doctor
+		// 报 bad_name 提示级，读照常允许（ls/find/cat 的输出会转义控制字符）。
+		return fmt.Errorf("%w: 文件名不能以 . 开头", guard.ErrInvalidName)
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
 	case name == "." || name == "..":
