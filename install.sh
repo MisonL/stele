@@ -53,16 +53,17 @@ run() {
   if [ "$DRY" -eq 1 ]; then say "  [dry-run] $*"; else "$@"; fi
 }
 
-# rules_target 选出用来执行规则段操作的二进制：
-# 卸载时机器上通常已经有 ~/.local/bin/stele；全新安装则用刚构建的那个。
+# rules_target 选出用来执行规则段操作的二进制。
+# 首选仓库里刚构建的那个：装好后它会被复制到 $BIN_DIR，所以两者本该是同一个；
+# 但 dry-run 不会执行安装步骤，那时 $BIN_DIR 里可能是别的（甚至更老的）版本。
 # 都没有就明确失败——绝不能用 python3 或临时正则代替，那正是要消灭的东西。
 rules_target() {
-  if [ -x "$BIN_DIR/stele" ]; then
-    echo "$BIN_DIR/stele"
-    return 0
-  fi
   if [ -x "$HERE/stele" ]; then
     echo "$HERE/stele"
+    return 0
+  fi
+  if [ -x "$BIN_DIR/stele" ]; then
+    echo "$BIN_DIR/stele"
     return 0
   fi
   return 1
