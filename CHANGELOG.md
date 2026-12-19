@@ -5,6 +5,11 @@
 ## [0.5.1] - 2026-12-19
 
 ### Fixed
+- `stele doctor --scope global` 在别的仓库有记忆目录时会误报「不属于当前仓库的记忆
+  目录」并 exit 1：孤儿项目目录的检查拿「这次请求的 scope 里有没有 project」来定位
+  当前仓库，`--scope global` 时拿到空值，于是把 `projects/` 下所有目录（包括当前
+  仓库自己的）都报成问题。跨仓库使用（本工具的常态）下这条命令恒红。现在只在检查
+  范围包含 project 时才报孤儿目录。
 - `stele skill status` 与 `stele skill uninstall` 对复制目录的判断粒度不一致：目录里
   还有用户文件时卸载会整目录跳过，status 却仍报 `unchanged`。现在两边一致——status
   会列出多余文件并说明卸载不会动它；目录里只有 stele 的文件加你的 `.stele-backup`

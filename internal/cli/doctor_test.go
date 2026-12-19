@@ -158,3 +158,33 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 		t.Fatalf("应报告改名残留:\n%s", out)
 	}
 }
+
+// --scope global 不该把 projects/ 下的目录报成问题：那些目录不在这次检查的
+// 范围内，也没有「当前仓库」可比（跨仓库使用时每次都会红）。
+func TestDoctorGlobalScopeIgnoresOtherProjectDirs(t *testing.T) {
+	home, _ := setupRepo(t)
+	other := filepath.Join(home, "projects", "otherrepo123456")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "别人的记忆.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("--scope global 不该因别的仓库目录而失败（exit=%d）:\n%s", code, out)
+	}
+	if strings.Contains(out, "不属于当前仓库") {
+		t.Fatalf("--scope global 不该报孤儿项目目录:\n%s", out)
+	}
+
+	// 全量检查时它该被报出来（那是它的用武之地）。
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
+	if code != 1 {
+		t.Fatalf("--scope all 报出孤儿目录时应 exit 1，实际 %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "otherrepo123456") {
+		t.Fatalf("应指出是哪个目录:\n%s", out)
+	}
+}

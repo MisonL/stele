@@ -294,6 +294,12 @@ func (c *ctx) orphanProjects(scopes []*store.Scope) []doctorIssue {
 			cur = sc.Repo.ID
 		}
 	}
+	if cur == "" {
+		// 这次检查没包含 project scope（--scope global，或压根不在仓库里）：
+		// projects/ 下的目录既不在检查范围内，也没有「当前仓库」可比，
+		// 把它们报成问题是误报——跨仓库使用时每次 doctor --scope global 都会红。
+		return nil
+	}
 	var out []doctorIssue
 	for _, de := range dirents {
 		if !de.IsDir() || de.Name() == cur {
