@@ -4,6 +4,8 @@
 # 在临时克隆里真跑 scripts/bump.sh 的完整流程与全部拒绝路径。
 # 发布是单向门，这套流程必须被测试钉住，而不是靠人记住。
 set -eu
+# 调用环境里若带着这些变量，临时目录里的 git 命令会指向别处（真实仓库或别的索引）。
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-versioning.XXXXXX")
@@ -23,11 +25,17 @@ mkdir -p "$WORK/repo"
 # 就会出现「branch master already exists」。
 rsync -a --exclude '/.git' "$HERE/" "$WORK/repo/"
 cd "$WORK/repo"
+# 复制出来的仓库不能带着 .git：worktree 里的 .git 是**文件**（指向真实仓库的
+# gitdir），一旦被拷进来，副本里的 git 命令就会作用到真实仓库上——改身份、改配置
+# 都可能落到用户自己的仓库里。rsync 排除正确时，这里本来就不该存在 .git。
+if [ -e "$WORK/repo/.git" ] || [ -L "$WORK/repo/.git" ]; then
+  printf 'versioning: 复制出来的仓库带着 .git（%s）；rsync 应排除 .git\n' "$WORK/repo/.git" >&2
+  exit 1
+fi
 git init -q
-# 复制出来的仓库必须有自己的 .git 目录：worktree 里的 .git 是**文件**，
-# 一旦被拷进来，这里的 git 命令就会作用到真实仓库上。
-[ -d "$WORK/repo/.git" ] || {
-  printf 'versioning: 复制出来的仓库没有独立的 .git 目录（%s）\n' "$WORK/repo/.git" >&2
+# 保险：init 之后 .git 必须是这个副本自己的目录，不能指向别处。
+[ -d "$WORK/repo/.git" ] && [ ! -L "$WORK/repo/.git" ] || {
+  printf 'versioning: 初始化后 .git 不是独立目录（%s）\n' "$WORK/repo/.git" >&2
   exit 1
 }
 # 身份用环境变量给，不写 git config：git config 写的是「当前仓库」的配置，
