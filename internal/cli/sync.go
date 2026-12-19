@@ -82,7 +82,10 @@ func (c *ctx) runSync(argv []string) int {
 	}
 	ignore := filepath.Join(dir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, os.ErrNotExist) && !dry {
-		if err := os.WriteFile(ignore, []byte(".stele.lock\n*.tmp\n.stele-trash-*\n"), 0o600); err != nil {
+		// 前缀要与实现对齐：原子写的临时文件是 .stele-tmp-*（store/atomic.go），
+		// 改名中间态是 .stele-trash-*。原来的 "*.tmp" 一条都匹配不到真正的
+		// 临时文件——崩溃残留会被提交进 git 仓库。
+		if err := os.WriteFile(ignore, []byte(".stele.lock\n.stele-tmp-*\n.stele-trash-*\n"), 0o600); err != nil {
 			return c.fail("写 .gitignore 失败: %v", err)
 		}
 	}

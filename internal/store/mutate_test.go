@@ -335,3 +335,74 @@ func TestHandWrittenFileFallback(t *testing.T) {
 		t.Fatalf("when 降级取值不对: %q", entry.Doc.When)
 	}
 }
+
+// 改名时若上次的中间态还在（崩溃残留），不能直接把它覆盖掉——那份内容就没了。
+func TestRenameKeepsLeftoverTrash(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(sc.Dir, ".stele-trash-"+res.File)
+	kept := "---\ntitle: 旧内容\nwhen: x\n---\n\n上次崩溃留下的内容\n"
+	if err := os.WriteFile(leftover, []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 改名（改标题会触发改名路径）。
+	out, err := sc.Edit(EditRequest{File: res.File, ETag: res.ETag, Title: "新标题", SetTitle: true})
+	if err != nil {
+		t.Fatalf("改名应成功: %v", err)
+	}
+	if !out.Renamed {
+		t.Fatal("应是改名")
+	}
+	data, err := os.ReadFile(leftover)
+	if err != nil {
+		t.Fatalf("残留文件应还在: %v", err)
+	}
+	if string(data) != kept {
+		t.Fatalf("残留内容被覆盖了: %q", string(data))
+	}
+	// 新记忆在别处，旧的中间态另存了一份。
+	if _, err := os.Stat(filepath.Join(sc.Dir, out.File)); err != nil {
+		t.Fatalf("新文件应存在: %v", err)
+	}
+}
+
+// Edit / Remove 的软链检查必须在目录锁内（与 Add 一致），
+// 否则检查与操作之间存在 TOCTOU 窗口。
+func TestEditAndRemoveRejectSymlinkedFile(t *testing.T) {
+	sc := newTestScope(t)
+	if err := sc.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	// 软链指向目录外的**普通文件**：这样「读它」本身不会失败，
+	// 拒绝只能来自软链检查（否则这条测试就分不出有没有检查）。
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	outsideData := []byte("---\ntitle: 外部\nwhen: x\n---\n\n外部内容\n")
+	if err := os.WriteFile(outside, outsideData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sc.Dir, "link.md")); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	_, err := sc.Edit(EditRequest{File: "link.md", ETag: "x", Body: "y", SetBody: true})
+	if err == nil {
+		t.Fatal("Edit：目标是软链时必须拒绝")
+	}
+	if !strings.Contains(err.Error(), "软链") {
+		t.Fatalf("错误应说明是软链: %v", err)
+	}
+	// etag 用目录外文件内容的真实 etag：没有软链检查的话，Remove 会「成功」
+	// （把软链本身删掉），这条断言就分得出有没有检查。
+	if _, err := sc.Remove("link.md", ETag(outsideData)); err == nil {
+		t.Fatal("Remove：目标是软链时必须拒绝")
+	} else if !strings.Contains(err.Error(), "软链") {
+		t.Fatalf("Remove 的错误应说明是软链: %v", err)
+	}
+	// 目录外的文件不能被改。
+	data, err := os.ReadFile(outside)
+	if err != nil || !strings.Contains(string(data), "外部内容") {
+		t.Fatalf("目录外的文件不该被动过: %v %q", err, string(data))
+	}
+}

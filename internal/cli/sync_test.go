@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"stele/internal/store"
 )
 
 // 本地 git 环境：避免污染真实配置，全部显式指定身份。
@@ -334,4 +336,24 @@ func TestSyncIgnoresGitConfigEnvInjection(t *testing.T) {
 		t.Fatal("外部 post-commit 钩子被执行了：config 注入变量没清干净")
 	}
 	_ = home
+}
+
+// .gitignore 必须忽略实现真正产生的临时文件前缀：
+// 原子写是 .stele-tmp-*，改名中间态是 .stele-trash-*（原来的 "*.tmp" 一条都匹配不到）。
+func TestSyncGitignoreMatchesRealTempPrefixes(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "global", ".gitignore"))
+	if err != nil {
+		t.Fatalf("应生成 .gitignore: %v", err)
+	}
+	for _, want := range []string{".stele.lock", ".stele-tmp-*", ".stele-trash-*"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf(".gitignore 应含 %q:\n%s", want, data)
+		}
+	}
 }

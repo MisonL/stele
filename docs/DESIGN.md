@@ -185,7 +185,8 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 ```
 
 - 只同步 `global` 作用域。project 记忆属于具体仓库，不进个人同步仓库。
-- 首次运行会 `git init` 并写 `.gitignore`（忽略 `.stele.lock`、`*.tmp`、`.stele-rename-*`）。
+- 首次运行会 `git init` 并写 `.gitignore`（忽略 `.stele.lock`、`.stele-tmp-*`、`.stele-trash-*`——
+  与实现里真正产生的临时文件前缀一致）。
 - **提交前对全部文件做密钥扫描**：CLI 写入已经拦过，但人手改的文件绕过了那条路。
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
