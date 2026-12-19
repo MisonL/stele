@@ -27,20 +27,15 @@ jobs:
       - name: fmt + vet（与本地 make check 同源）
         run: make fmt-check vet
       - name: golangci-lint
-        id: golangci
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
       # windows 专属的文件（LockFileEx 那套实现）在 linux 上根本不参与分析，
       # 只跑 ubuntu 上的 lint 永远发现不了它们的问题——比如被忽略的返回值。
-      # 复用同一个 action（二进制已在缓存里），只改步骤级 GOOS。
-      # 注意：golangci-lint-action v9 没有 outputs，别去引用它的安装路径。
+      # 上面的 action 已经把二进制加进 PATH（core.addPath），这里直接调用。
+      # 注意：golangci-lint-action v9 没有 outputs 段，别去引用它的安装路径。
       - name: golangci-lint（windows 专属代码）
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.16.0
-        env:
-          GOOS: windows
+        run: GOOS=windows golangci-lint run ./...
 
   test:
     name: test (ubuntu)
