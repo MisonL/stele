@@ -24,8 +24,19 @@ mkdir -p "$WORK/repo"
 rsync -a --exclude '/.git' "$HERE/" "$WORK/repo/"
 cd "$WORK/repo"
 git init -q
-git config user.name "versioning-test"
-git config user.email "versioning-test@example.invalid"
+# 复制出来的仓库必须有自己的 .git 目录：worktree 里的 .git 是**文件**，
+# 一旦被拷进来，这里的 git 命令就会作用到真实仓库上。
+[ -d "$WORK/repo/.git" ] || {
+  printf 'versioning: 复制出来的仓库没有独立的 .git 目录（%s）\n' "$WORK/repo/.git" >&2
+  exit 1
+}
+# 身份用环境变量给，不写 git config：git config 写的是「当前仓库」的配置，
+# 万一当前仓库仍指向真实仓库（见上面的检查），就会把用户在这个仓库里的
+# 身份改掉——真实事故：v0.5.0 的发布提交作者被写成了 versioning-test。
+export GIT_AUTHOR_NAME="versioning-test"
+export GIT_AUTHOR_EMAIL="versioning-test@example.invalid"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 git checkout -q -b master
 git add -A
 git commit -qm "baseline: 测试基线"
