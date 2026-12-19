@@ -152,7 +152,7 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			// Windows 上 stat("<普通文件>/global") 报的是 ERROR_PATH_NOT_FOUND，
 			// Go 把它映射成 ErrNotExist——只看错误码会漏掉「上级路径不是目录」
 			// 这种真实故障（父路径存在但不是目录）。
-			report(sc.Dir, "dir_unreadable", "记忆目录的上级路径不是目录（这一范围没被体检覆盖）")
+			report(sc.Dir, "dir_unreadable", "记忆目录读不了：上级路径不是目录（这一范围没被体检覆盖）")
 		}
 		return issues, nil
 	} else if !fi.IsDir() {
