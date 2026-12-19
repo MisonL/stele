@@ -91,7 +91,7 @@ stele ls
 | `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
 | `stele add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
 | `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
-| `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站，Git 也救不回来——删前先 `stele cat` 看一眼） |
+| `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里，且删除不会被自动提交。删前先 `stele cat` 看一眼） |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥（阻断，exit 1）；跨作用域同名、孤儿目录（提示级，不影响退出码） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |

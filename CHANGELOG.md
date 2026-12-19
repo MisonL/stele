@@ -5,12 +5,15 @@
 ### Fixed
 - `Edit` / `Remove` 的软链检查在取目录锁**之前**做（`Add` 在锁内）：检查与操作之间
   存在 TOCTOU 窗口——文件可能在两步之间被换成指向目录外的软链。三处现在统一在锁内检查。
+  副作用：被软链拒绝的 `edit`/`rm` 现在会在目录里留下 `.stele.lock`（以前不会）。
 - 改名时若上次的中间态还在（崩溃残留 `.stele-trash-<file>`），`atomicfile.Replace` 会
   直接把它覆盖，那份内容就没了。现在残留会被避开（改名另存 `.stele-trash-<file>.1`），
   `doctor` 仍会把它报出来。
 - `sync` 写的 `.gitignore` 忽略的是 `*.tmp`，而实现真正产生的临时文件叫
-  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留会被提交进 git 仓库。现在忽略
-  `.stele-tmp-*` 与 `.stele-trash-*`，与实现一致（DESIGN §9 同步）。
+  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留会一直留在 `git status` 里，
+  也会被 `ls-files` 看到（提交用的是显式清单，所以不会误提交）。现在忽略
+  `.stele-tmp-*` 与 `.stele-trash-*`，并会把老安装的旧版 `.gitignore` 升级掉
+  （DESIGN §9 同步）。
 - `SECURITY.md` 说「作用域目录必须是真实目录」，而 DESIGN §8 与实现都**允许记忆目录
   本身是软链**（有意设计：家目录在别的盘上很常见）。现在 SECURITY.md 改成准确口径：
   目录本身可以是软链，但目录以下每一级都不许是软链。

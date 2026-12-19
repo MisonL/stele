@@ -357,3 +357,53 @@ func TestSyncGitignoreMatchesRealTempPrefixes(t *testing.T) {
 		}
 	}
 }
+
+// 老安装已有的 .gitignore 是旧内容（*.tmp），sync 时也要升级成正确的前缀。
+func TestSyncUpgradesOldGitignore(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := ".stele.lock\n*.tmp\n.stele-trash-*\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != ".stele.lock\n.stele-tmp-*\n.stele-trash-*\n" {
+		t.Fatalf("旧版 .gitignore 应被升级: %q", string(data))
+	}
+}
+
+// 用户自己改过的 .gitignore 不该被 sync 覆盖。
+func TestSyncKeepsCustomGitignore(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	custom := "# 我自己的忽略规则\n*.bak\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != custom {
+		t.Fatalf("用户自定义的 .gitignore 不该被覆盖: %q", string(data))
+	}
+}
