@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- `rules install` 的可写性检查只看属主的写位：别人拥有的 0755 目录（`/usr/local`、`/etc`）
+  会被判成「可写」，dry-run 说「将插入规则段」、真跑却失败。现在按当前身份相对属主/属组
+  挑 owner/group/other 位（root 与 Windows 上不下结论，交给写的那一步报真实错误）。
 - `stele rules install --agents-file` 接受相对路径：主档目录不存在时会被建出来，相对路径按
   当前工作目录解释——拼错一个路径就会在 CWD 下建出一串目录。写操作现在要求绝对路径
   （用法错误 exit 2）；`created_dir` 字段与这条约束已写进 README 与 DESIGN。

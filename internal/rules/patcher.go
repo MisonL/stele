@@ -418,11 +418,26 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	return res, nil
 }
 
+// permAllowsWrite 按「当前身份相对于目录属主/属组」挑对应的位：
+// 属主看 owner 位，属组成员看 group 位，其它人看 other 位。
+// 只看 owner 位会把别人拥有的 0755 目录（/usr/local、/etc）判成「可写」。
+func permAllowsWrite(perm os.FileMode, isOwner, member bool) bool {
+	switch {
+	case isOwner:
+		return perm&0o200 != 0
+	case member:
+		return perm&0o020 != 0
+	default:
+		return perm&0o002 != 0
+	}
+}
+
 // writableByMode 用权限位判断目录能不能写。
 //
 // 只有在权限位可信时才用：Windows 上的 POSIX 位是合成的（可写与否由 ACL 决定），
-// root 也根本不看模式位。这两种情况下返回 true —— 真的写不写得了，写的那一步自己
-// 会给出真实错误（权限不足、只读卷……），比拿模式位猜要准。
+// root 也根本不看模式位，拿不到属主信息时也不下结论。这些情况下返回 true ——
+// 真的写不写得了，写的那一步自己会给出真实错误（权限不足、只读卷……），
+// 比拿模式位猜要准。
 func writableByMode(fi os.FileInfo) bool {
 	if runtime.GOOS == "windows" {
 		return true
@@ -430,7 +445,17 @@ func writableByMode(fi os.FileInfo) bool {
 	if os.Geteuid() == 0 {
 		return true
 	}
-	return fi.Mode().Perm()&0o200 != 0
+	return writableFor(fi, os.Geteuid(), inGroup)
+}
+
+// writableFor 是 writableByMode 去掉「当前身份」硬编码后的版本：
+// 把 euid 与「是否在某个组」传进来，这样属主/属组/其它三档都能直接测。
+func writableFor(fi os.FileInfo, euid int, member func(int) bool) bool {
+	uid, gid, ok := dirOwner(fi)
+	if !ok {
+		return true
+	}
+	return permAllowsWrite(fi.Mode().Perm(), uid == euid, member(gid))
 }
 
 // nearestExistingDir 找出 path 最近的、已经存在的祖先目录。

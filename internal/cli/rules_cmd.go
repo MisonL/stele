@@ -58,7 +58,12 @@ func (c *ctx) runRules(argv []string) int {
 		// 写路径必须是绝对路径：主档目录不存在时我们会把它建出来，相对路径
 		// 会按当前工作目录解释——一个拼错的路径就会在 CWD 下建出一串目录。
 		if !filepath.IsAbs(target) {
-			return c.usage("--agents-file 必须是绝对路径（当前值 %q 会按当前工作目录解释）", target)
+			// 说清值是哪来的：用户可能没传旗标，而是设了 STELE_AGENTS_FILE。
+			from := "--agents-file"
+			if !p.has("agents-file") {
+				from = "STELE_AGENTS_FILE"
+			}
+			return c.usage("%s 必须是绝对路径（当前值 %q 会按当前工作目录解释）", from, target)
 		}
 		dry := p.boolean("dry-run")
 		res, err := rules.Apply(target, rules.DefaultBlock(), argv[0] == "uninstall", dry)

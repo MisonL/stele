@@ -696,3 +696,16 @@ func TestRulesInstallRejectsRelativeAgentsFile(t *testing.T) {
 		t.Fatal("不该在 CWD 下建出目录")
 	}
 }
+
+// STELE_AGENTS_FILE 指向相对路径时，错误信息要说清是哪个来源。
+func TestRulesRejectsRelativeAgentsFileFromEnv(t *testing.T) {
+	setup(t)
+	t.Setenv("STELE_AGENTS_FILE", "rel/AGENTS.md")
+	code, _, errOut := runCLI(t, "", "rules", "install")
+	if code != 2 {
+		t.Fatalf("相对路径应 exit 2，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "STELE_AGENTS_FILE") {
+		t.Fatalf("错误信息应说明是环境变量给的:\\n%s", errOut)
+	}
+}
