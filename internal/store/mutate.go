@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"stele/internal/atomicfile"
 	"stele/internal/guard"
 )
 
@@ -215,11 +216,11 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 	// 这样任一时刻读侧最多看到一条记忆；进程死在中间也只剩一个点文件，
 	// 而不是「新旧两条同名内容」这种会诱发歧义的状态。
 	trash := filepath.Join(sc.Dir, ".stele-trash-"+file)
-	if err := os.Rename(path, trash); err != nil {
+	if err := atomicfile.Replace(path, trash); err != nil {
 		return nil, fmt.Errorf("改名失败：无法移动旧文件 %s: %w", file, err)
 	}
 	if err := WriteFileAtomic(targetPath, []byte(content)); err != nil {
-		_ = os.Rename(trash, path) // 尽力回滚
+		_ = atomicfile.Replace(trash, path) // 尽力回滚
 		return nil, fmt.Errorf("写入 %s 失败: %w", target, err)
 	}
 	// 删不掉旧文件也不影响正确性：残留的是点文件，读取会跳过，
