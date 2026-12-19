@@ -124,6 +124,17 @@ func (c *ctx) runDoctor(argv []string) int {
 	return 0
 }
 
+// parentIsNotDir 判断记忆目录的上级路径是否存在但不是目录。
+// 这时 stat 记忆目录本身会失败，且错误常常被映射成「不存在」（Windows 上尤其如此）。
+func parentIsNotDir(dir string) bool {
+	parent := filepath.Dir(dir)
+	fi, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	return !fi.IsDir()
+}
+
 // checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。
 func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	issues := make([]doctorIssue, 0)
@@ -132,10 +143,16 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	}
 
 	if fi, err := os.Stat(sc.Dir); err != nil {
-		if !os.IsNotExist(err) {
-			// 目录读不了（权限、路径不是目录等）不是「目录不存在」——此前一律
-			// 当成没有记忆目录，体检报「记忆目录健康」，实际上一条都没扫。
+		// 目录读不了（权限不足、路径不是目录等）不是「目录不存在」——此前一律
+		// 当成没有记忆目录，体检报「记忆目录健康」，实际上一条都没扫。
+		switch {
+		case !os.IsNotExist(err):
 			report(sc.Dir, "dir_unreadable", fmt.Sprintf("记忆目录读不了：%v（这一范围没被体检覆盖）", err))
+		case parentIsNotDir(sc.Dir):
+			// Windows 上 stat("<普通文件>/global") 报的是 ERROR_PATH_NOT_FOUND，
+			// Go 把它映射成 ErrNotExist——只看错误码会漏掉「上级路径不是目录」
+			// 这种真实故障（父路径存在但不是目录）。
+			report(sc.Dir, "dir_unreadable", "记忆目录的上级路径不是目录（这一范围没被体检覆盖）")
 		}
 		return issues, nil
 	} else if !fi.IsDir() {
