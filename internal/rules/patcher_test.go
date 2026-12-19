@@ -534,3 +534,127 @@ func TestApplyCRLFFileRoundTrip(t *testing.T) {
 		t.Fatalf("CRLF 主档往返后不一致:\n原: %q\n回: %q", crlfDoc, string(got))
 	}
 }
+
+// 旧版在 Windows 上写脏过的主档（LF 主档 + CRLF 规则段）必须能修好：
+// install 把段重写成与主档一致的 LF，uninstall 还能从备份逐字节还原。
+func TestPatchHealsPollutedDocument(t *testing.T) {
+	doc := sampleDoc
+	crlfBlock := strings.ReplaceAll(DefaultBlock(), "\n", "\r\n")
+	idx := strings.Index(doc, "## 第二部分")
+	polluted := doc[:idx] + crlfBlock + "\n\n" + doc[idx:]
+
+	out, action, changed, err := Patch(polluted, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || action != ActionReplaced {
+		t.Fatalf("应重写脏段，实际 action=%s changed=%v", action, changed)
+	}
+	if strings.Contains(out, "\r") {
+		t.Fatalf("LF 主档里不该再有 CR: %q", out)
+	}
+
+	// 文件级：脏掉的主档卸载后要能从备份逐字节还原。
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirty := strings.Replace(string(cur), DefaultBlock(), crlfBlock, 1)
+	if err := os.WriteFile(path, []byte(dirty), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != doc {
+		t.Fatalf("脏主档卸载后没从备份逐字节还原:\n原: %q\n回: %q", doc, got)
+	}
+}
+
+// 混排主档：一处 CRLF 不该决定整份文件的换行风格——看的是写入点外侧。
+func TestPatchMixedDocumentUsesLocalEOL(t *testing.T) {
+	doc := "# T\n\n段落里有一处 crlf\r\n第二行\n\n## S\n\n正文\n"
+	out, _, _, err := Patch(doc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, j := strings.Index(out, StartMarker), strings.Index(out, EndMarker)
+	if i < 0 || j < 0 {
+		t.Fatal("规则段没插进去")
+	}
+	if strings.Contains(out[i:j], "\r") {
+		t.Fatalf("块里混进了 CR: %q", out[i:j])
+	}
+	if n := strings.Count(out, "\r\n"); n != 1 {
+		t.Fatalf("不该新增 CRLF，实际 %d 处: %q", n, out)
+	}
+}
+
+// 裸 CR 文档：第二次安装必须仍然幂等（不能被自己上次写的分隔符翻转）。
+func TestPatchBareCRDocumentIsIdempotent(t *testing.T) {
+	for _, doc := range []string{"a\r", "a\rb\r", "## H\rbody\r"} {
+		once, _, _, err := Patch(doc, DefaultBlock(), false)
+		if err != nil {
+			t.Fatalf("%q 首次插入失败: %v", doc, err)
+		}
+		twice, action, changed, err := Patch(once, DefaultBlock(), false)
+		if err != nil {
+			t.Fatalf("%q 二次插入失败: %v", doc, err)
+		}
+		if twice != once || action != ActionAbsent || changed {
+			t.Fatalf("%q 二次插入不幂等:\n一次: %q\n两次: %q (action=%s)", doc, once, twice, action)
+		}
+	}
+}
+
+// 移除不能吃掉用户内容里的裸 CR。
+func TestPatchRemoveKeepsBareCR(t *testing.T) {
+	doc := "line1\rline2\r"
+	installed, _, _, err := Patch(doc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, _, _, err := Patch(installed, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back != doc {
+		t.Fatalf("移除丢了用户内容里的裸 CR:\n原: %q\n回: %q", doc, back)
+	}
+}
+
+// CRLF 主档上已有规则段（replace 路径）：装一次就稳定，再装是 absent。
+func TestPatchCRLFReplacePathIsStable(t *testing.T) {
+	crlfDoc := strings.ReplaceAll(sampleDoc, "\n", "\r\n")
+	// 旧版写进去的是 LF 段。
+	lfBlock := DefaultBlock()
+	idx := strings.Index(crlfDoc, "## 第二部分")
+	old := crlfDoc[:idx] + lfBlock + "\n\n" + crlfDoc[idx:]
+
+	out, action, changed, err := Patch(old, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || action != ActionReplaced {
+		t.Fatalf("应重写为 CRLF 段，实际 action=%s changed=%v", action, changed)
+	}
+	twice, action, changed, err := Patch(out, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twice != out || action != ActionAbsent || changed {
+		t.Fatalf("CRLF 主档上二次安装不幂等: action=%s changed=%v", action, changed)
+	}
+}

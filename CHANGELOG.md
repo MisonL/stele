@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+- 规则段的换行决策改成只看规则段**外侧**的文本，不再拿整篇主档投票
+  （独立评审抓到的 P1/P2 回归）。原先的 `dominantEOL` 会扫到旧版自己写进去的
+  CRLF 段：被旧版在 Windows 上写脏的 LF 主档（LF 文档 + CRLF 段）install 时被判成
+  「无需改动」修不好，uninstall 也还原不回备份；LF 主档里偶发一处 CRLF 会把整段
+  规则改写成 CRLF；裸 CR 文档第二次安装会被自己上次写的分隔符翻转成 CRLF；
+  `TrimRight(head, "\r\n")` 还会吃掉用户内容末尾的裸 CR。
+  现在换行风格按写入点外侧的终止符决定（CRLF/LF），裁剪按选定的终止符成对进行。
+  新增五条回归测试（脏主档修复、混排主档、裸 CR 幂等、裸 CR 保留、CRLF 替换路径），
+  在旧实现上全部变红；`FuzzPatchIdempotent` 补裸 CR 种子。
+
 ## [0.4.4] - 2026-12-19
 
 ### Fixed
