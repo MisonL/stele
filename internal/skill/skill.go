@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"stele/internal/atomicfile"
 )
 
 //go:embed SKILL.md
@@ -657,37 +659,8 @@ func uninstallMessage(res Result) string {
 	return res.Action
 }
 
-// writeFile 原子写：临时文件 + fsync + rename，避免留下半截 SKILL.md。
+// writeFile 原子写（原语在 internal/atomicfile）：同目录临时文件 + fsync + rename，
+// 避免留下半截 SKILL.md；Windows 上目标被短暂占用时的退避重试也在那里。
 func writeFile(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".stele-skill-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := func() {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-	}
-	if _, err := f.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Chmod(perm); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, data, perm, ".stele-skill-*")
 }
