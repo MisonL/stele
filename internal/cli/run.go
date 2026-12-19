@@ -58,7 +58,7 @@ func run(argv []string, out, errw io.Writer, in io.Reader) int {
 	c := &ctx{out: ow, errw: errw, in: in}
 	// help / version 不打开存储：dispatch 里的这两个分支不碰 c.store，
 	// 存储不可用时它们照样能用。
-	if !(len(argv) > 0 && isStorelessVerb(argv[0])) {
+	if len(argv) == 0 || !isStorelessVerb(argv[0]) {
 		st, err := store.Open()
 		if err != nil {
 			fmt.Fprintf(errw, "错误: %v\n", err)
