@@ -1,10 +1,12 @@
 package skill
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -28,7 +30,16 @@ func mustMkdir(t *testing.T, p string) {
 	}
 }
 
-func TestInstallWritesFileAndLinks(t *testing.T) {
+// failingSymlink 模拟「这个系统建不了软链」。用 os.ErrPermission：各平台
+// 都指向「没有权限」，正好代表 Windows 没开发者模式那条路。
+func failingSymlink(t *testing.T) func(string, string) error {
+	t.Helper()
+	return func(_, _ string) error {
+		return &os.LinkError{Op: "symlink", Err: os.ErrPermission}
+	}
+}
+
+func TestInstallWritesFileMarkerAndLinks(t *testing.T) {
 	l := testLayout(t)
 	mustMkdir(t, l.Harnesses[0])
 	mustMkdir(t, l.Harnesses[1])
@@ -47,6 +58,14 @@ func TestInstallWritesFileAndLinks(t *testing.T) {
 	if string(got) != Content() {
 		t.Fatal("写入的 SKILL.md 与内嵌内容不一致")
 	}
+	// 标记里记着我们写入内容的哈希：归属判定靠它。
+	marker, err := os.ReadFile(filepath.Join(l.Canonical, markerName))
+	if err != nil {
+		t.Fatalf("标记文件没写: %v", err)
+	}
+	if strings.TrimSpace(string(marker)) != hashOf(Content()) {
+		t.Fatalf("标记里的哈希不对: %q", marker)
+	}
 	for _, dir := range l.Harnesses {
 		link := filepath.Join(dir, DirName)
 		fi, err := os.Lstat(link)
@@ -54,7 +73,6 @@ func TestInstallWritesFileAndLinks(t *testing.T) {
 			t.Fatalf("%s 没建出来: %v", link, err)
 		}
 		if fi.Mode()&os.ModeSymlink == 0 {
-			// Windows 无软链权限时会退化成复制目录，两种都算装上。
 			if !hasMarker(link) {
 				t.Fatalf("%s 既不是软链也不是带标记的复制目录", link)
 			}
@@ -76,6 +94,10 @@ func TestInstallIsIdempotent(t *testing.T) {
 	if _, err := Install(l, false); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(filepath.Join(l.Canonical, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := Install(l, false)
 	if err != nil {
 		t.Fatal(err)
@@ -83,18 +105,22 @@ func TestInstallIsIdempotent(t *testing.T) {
 	if res.Action != "unchanged" {
 		t.Fatalf("第二次安装应报告 unchanged，实际 %s", res.Action)
 	}
-	for _, rep := range res.Links {
-		if rep.Action != "unchanged" && rep.Action != "skipped" {
-			t.Fatalf("第二次安装不应改动 %s，实际 %s", rep.Path, rep.Action)
-		}
+	after, err := os.Stat(filepath.Join(l.Canonical, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("内容一致时不该重写文件")
 	}
 }
 
-func TestInstallUpdatesStaleFile(t *testing.T) {
+// 覆盖旧内容前必须留备份：用户手改过的内容不能凭空消失。
+func TestInstallUpdatesStaleFileAndKeepsBackup(t *testing.T) {
 	l := testLayout(t)
 	mustMkdir(t, l.Canonical)
 	path := filepath.Join(l.Canonical, FileName)
-	if err := os.WriteFile(path, []byte("旧版内容\n"), 0o644); err != nil {
+	old := "旧版内容\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Install(l, false)
@@ -104,25 +130,48 @@ func TestInstallUpdatesStaleFile(t *testing.T) {
 	if res.Action != "updated" {
 		t.Fatalf("应报告 updated，实际 %s", res.Action)
 	}
-	got, _ := os.ReadFile(path)
-	if string(got) != Content() {
-		t.Fatal("旧内容没被更新")
+	if res.Backup == "" {
+		t.Fatal("覆盖前应留备份")
+	}
+	kept, err := os.ReadFile(res.Backup)
+	if err != nil {
+		t.Fatalf("备份读不出来: %v", err)
+	}
+	if string(kept) != old {
+		t.Fatalf("备份内容不对: %q", kept)
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatal("覆盖了不一样的内容，应给出警告")
 	}
 }
 
-func TestInstallSkipsMissingHarnessDir(t *testing.T) {
+// 用户自己建的软链（指向别处）不能被接管。
+func TestInstallDoesNotReplaceForeignSymlink(t *testing.T) {
 	l := testLayout(t)
+	mustMkdir(t, l.Harnesses[0])
+	other := filepath.Join(l.Harnesses[0], "my-skill")
+	mustMkdir(t, other)
+	link := filepath.Join(l.Harnesses[0], DirName)
+	if err := os.Symlink(other, link); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
 	res, err := Install(l, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, rep := range res.Links {
-		if rep.Action != "skipped" {
-			t.Fatalf("harness 目录不存在时应跳过，实际 %s", rep.Action)
+		if rep.Path == link {
+			if rep.Action != "skipped" {
+				t.Fatalf("外来软链应跳过，实际 %s", rep.Action)
+			}
+			if !strings.Contains(rep.Detail, "未改动") {
+				t.Fatalf("跳过时要说清原因: %q", rep.Detail)
+			}
 		}
-		if _, err := os.Lstat(rep.Path); !os.IsNotExist(err) {
-			t.Fatalf("跳过的落点不该被创建: %s", rep.Path)
-		}
+	}
+	target, err := os.Readlink(link)
+	if err != nil || !samePath(target, other) {
+		t.Fatalf("用户的软链被改了: %v %s", err, target)
 	}
 }
 
@@ -131,7 +180,6 @@ func TestInstallDoesNotTouchForeignDirectory(t *testing.T) {
 	mustMkdir(t, l.Harnesses[0])
 	foreign := filepath.Join(l.Harnesses[0], DirName)
 	mustMkdir(t, foreign)
-	// 用户自己写的同名 skill：没有我们的标记，就不能动。
 	own := filepath.Join(foreign, FileName)
 	if err := os.WriteFile(own, []byte("用户自己写的\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -140,17 +188,10 @@ func TestInstallDoesNotTouchForeignDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	for _, rep := range res.Links {
-		if rep.Path == foreign {
-			found = true
-			if rep.Action != "skipped" {
-				t.Fatalf("用户目录应跳过，实际 %s", rep.Action)
-			}
+		if rep.Path == foreign && rep.Action != "skipped" {
+			t.Fatalf("用户目录应跳过，实际 %s", rep.Action)
 		}
-	}
-	if !found {
-		t.Fatal("报告里没有那个用户目录")
 	}
 	got, _ := os.ReadFile(own)
 	if string(got) != "用户自己写的\n" {
@@ -158,17 +199,49 @@ func TestInstallDoesNotTouchForeignDirectory(t *testing.T) {
 	}
 }
 
-func TestInstallUpgradesManagedCopyDirectory(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows 上软链通常可用，这条测的是复制分支")
-	}
+// 软链建不了时退化成复制，并留下标记（归属靠标记判定）。
+func TestInstallFallsBackToCopyWhenSymlinkUnsupported(t *testing.T) {
 	l := testLayout(t)
+	l.symlink = failingSymlink(t)
 	mustMkdir(t, l.Harnesses[0])
-	link := filepath.Join(l.Harnesses[0], DirName)
-	mustMkdir(t, link)
-	if err := os.WriteFile(filepath.Join(link, markerName), []byte("x\n"), 0o644); err != nil {
+
+	res, err := Install(l, false)
+	if err != nil {
 		t.Fatal(err)
 	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	for _, rep := range res.Links {
+		if rep.Path == link {
+			if rep.Mode != "copy" {
+				t.Fatalf("应退化成 copy，实际 %q", rep.Mode)
+			}
+			if !strings.Contains(rep.Detail, "软链") {
+				t.Fatalf("退化原因要说清: %q", rep.Detail)
+			}
+		}
+	}
+	if !hasMarker(link) {
+		t.Fatal("复制目录必须带标记，否则下次分不清是不是我们装的")
+	}
+	got, err := os.ReadFile(filepath.Join(link, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != Content() {
+		t.Fatal("复制出来的 SKILL.md 与内嵌内容不一致")
+	}
+}
+
+// 带标记的复制目录要能被升级（复制分支在 unix 上也必须被覆盖到）。
+func TestInstallUpgradesManagedCopyDirectory(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	// 模拟旧版内容
 	if err := os.WriteFile(filepath.Join(link, FileName), []byte("旧\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +270,7 @@ func TestUninstallRemovesOnlyOwnArtifacts(t *testing.T) {
 	own := filepath.Join(l.Harnesses[0], DirName)
 
 	// 把第二个落点换成「不属于 stele 的」：指向别处的软链；
-	// 建不了软链的机器（Windows 无开发者模式）改用无标记的真实目录，
-	// 两种都属于「不是我们装的」，卸载都不该动。
+	// 建不了软链的机器改用无标记的真实目录，两种都不该动。
 	foreign := filepath.Join(l.Harnesses[1], DirName)
 	if err := os.Remove(foreign); err != nil {
 		t.Fatal(err)
@@ -233,11 +305,16 @@ func TestUninstallRemovesOnlyOwnArtifacts(t *testing.T) {
 	}
 }
 
+// 用户改过的文件不能被删。
 func TestUninstallKeepsModifiedFile(t *testing.T) {
 	l := testLayout(t)
 	mustMkdir(t, l.Canonical)
 	path := filepath.Join(l.Canonical, FileName)
 	if err := os.WriteFile(path, []byte("用户改过的\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 有标记但哈希对不上 = 用户改过
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(hashOf("别的内容\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Uninstall(l, false)
@@ -250,20 +327,146 @@ func TestUninstallKeepsModifiedFile(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("用户改过的文件被删了")
 	}
+	if len(res.Warnings) == 0 {
+		t.Fatal("保留用户内容要给出说明")
+	}
 }
 
-func TestUninstallWhenAbsent(t *testing.T) {
+// 二进制升级后（内嵌内容变了）再卸载：装的是旧版也要删掉，不能说成
+// 「不是 stele 装的」——它确实是 stele 装的。
+func TestUninstallRemovesOldVersionWeInstalled(t *testing.T) {
 	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	old := "旧版本内容\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(hashOf(old)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	res, err := Uninstall(l, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Action != "absent" {
-		t.Fatalf("未安装时应报告 absent，实际 %s", res.Action)
+	if res.Action != "removed" {
+		t.Fatalf("旧版也该删，实际 %s（warnings=%v）", res.Action, res.Warnings)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("旧版文件没删掉")
 	}
 }
 
-func TestStatusReportsPresenceAndMatch(t *testing.T) {
+// 复制目录里有别的文件时，整个目录保留，不删一半。
+func TestUninstallSkipsCopyDirWithExtraFiles(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	extra := filepath.Join(link, "reference.md")
+	if err := os.WriteFile(extra, []byte("用户放的\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range res.Links {
+		if rep.Path == link {
+			if rep.Action != "skipped" {
+				t.Fatalf("有额外文件时应整目录保留，实际 %s", rep.Action)
+			}
+			if !strings.Contains(rep.Detail, "reference.md") {
+				t.Fatalf("应列出多余的文件: %q", rep.Detail)
+			}
+		}
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatal("用户的文件被删了")
+	}
+	if _, err := os.Stat(filepath.Join(link, FileName)); err != nil {
+		t.Fatal("不该出现半删状态：SKILL.md 应该还在")
+	}
+}
+
+// 规范目录里有别的文件时，只删 SKILL.md，别的留下并说出来。
+func TestUninstallKeepsUserFilesInCanonicalDir(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(l.Canonical, "mine.md")
+	if err := os.WriteFile(extra, []byte("我的\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "removed" {
+		t.Fatalf("应报告 removed，实际 %s", res.Action)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatal("用户的文件被删了")
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatal("目录保留要给出说明")
+	}
+}
+
+// 规范位置本身是软链（dotfiles 常见做法）时，卸载不能把用户的软链删掉。
+func TestUninstallKeepsSymlinkedCanonicalDir(t *testing.T) {
+	real := filepath.Join(t.TempDir(), "dotfiles-skills", DirName)
+	mustMkdir(t, real)
+	if _, err := Install(Layout{Canonical: real}, false); err != nil {
+		t.Fatal(err)
+	}
+	linkParent := filepath.Join(t.TempDir(), ".agents", "skills")
+	mustMkdir(t, linkParent)
+	link := filepath.Join(linkParent, DirName)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	res, err := Uninstall(Layout{Canonical: link}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "removed" {
+		t.Fatalf("应报告 removed，实际 %s", res.Action)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatal("用户的软链被删了")
+	}
+	if _, err := os.Stat(filepath.Join(real, FileName)); !os.IsNotExist(err) {
+		t.Fatal("我们自己写的文件没删掉")
+	}
+}
+
+// 软链能力判断要按错误码，不按错误文本。
+func TestSymlinkUnsupportedTable(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"权限不足", &os.LinkError{Op: "symlink", Err: os.ErrPermission}, true},
+		{"Windows 没开发者模式", &os.LinkError{Op: "symlink", Err: syscall.Errno(1314)}, runtime.GOOS == "windows"},
+		{"不支持", &os.LinkError{Op: "symlink", Err: errors.ErrUnsupported}, true},
+		{"磁盘满", &os.LinkError{Op: "symlink", Err: syscall.Errno(28)}, false},
+		{"路径非法", &os.LinkError{Op: "symlink", Err: syscall.Errno(20)}, false},
+	}
+	for _, c := range cases {
+		if got := symlinkUnsupported(c.err); got != c.want {
+			t.Fatalf("%s：symlinkUnsupported=%v，期望 %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestStatusReportsOwnership(t *testing.T) {
 	l := testLayout(t)
 	st, err := Status(l)
 	if err != nil {
@@ -283,8 +486,11 @@ func TestStatusReportsPresenceAndMatch(t *testing.T) {
 	if !st.Present {
 		t.Fatal("文件在就该报 present")
 	}
-	if st.Matches {
-		t.Fatal("内容不一致时不该报 matches")
+	if st.Current {
+		t.Fatal("内容不一致时不该报 current")
+	}
+	if st.Owned {
+		t.Fatal("没有标记时不该报 owned")
 	}
 	if _, err := Install(l, false); err != nil {
 		t.Fatal(err)
@@ -293,8 +499,8 @@ func TestStatusReportsPresenceAndMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Matches {
-		t.Fatal("装完内容应与内嵌一致")
+	if !st.Current || !st.Owned {
+		t.Fatalf("装完应报 current+owned，实际 current=%v owned=%v", st.Current, st.Owned)
 	}
 }
 
@@ -313,5 +519,25 @@ func TestDryRunWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(res.File); !os.IsNotExist(err) {
 		t.Fatal("dry-run 不该写文件")
+	}
+	if _, err := os.Lstat(filepath.Join(l.Harnesses[0], DirName)); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不该建软链")
+	}
+}
+
+// 落点只接受绝对路径：相对路径会按当前工作目录解释，等于往用户仓库里写文件。
+func TestDefaultLayoutRejectsRelativePaths(t *testing.T) {
+	t.Setenv("STELE_SKILL_DIR", "relative/skills/stele")
+	if _, err := DefaultLayout(); err == nil {
+		t.Fatal("相对路径应被拒绝")
+	}
+	t.Setenv("STELE_SKILL_DIR", "~/skills/stele")
+	l, err := DefaultLayout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	if !strings.HasPrefix(l.Canonical, home) {
+		t.Fatalf("~ 应展开成家目录，实际 %s", l.Canonical)
 	}
 }

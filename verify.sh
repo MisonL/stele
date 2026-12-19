@@ -29,7 +29,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-verify.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 step=0
-say() { step=$((step + 1)); printf '\n== %d/8 %s ==\n' "$step" "$1"; }
+say() { step=$((step + 1)); printf '\n== %d/9 %s ==\n' "$step" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
 say "构建"
@@ -111,5 +111,26 @@ cmp -s "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md" || die "卸载后没有逐字节
 "$STELE" rules status --agents-file "$WORK/AGENTS.md" --json | grep -q '"present":false' \
   || die "status 应报告规则段不存在"
 printf '  插入 / 幂等 / 卸载逐字节还原 通过\n'
+
+say "skill 往返（装 / 幂等 / 状态 / 卸载）"
+SKILL_HOME="$WORK/skillhome"
+mkdir -p "$SKILL_HOME/claude" "$SKILL_HOME/codex"
+SKILL_DIR="$SKILL_HOME/agents/skills/stele"
+STELE_SKILL_DIR="$SKILL_DIR" STELE_CLAUDE_SKILLS="$SKILL_HOME/claude" \
+  STELE_CODEX_SKILLS="$SKILL_HOME/codex" "$STELE" skill install > /dev/null \
+  || die "skill 安装失败"
+[ -f "$SKILL_DIR/SKILL.md" ] || die "SKILL.md 没装上"
+STELE_SKILL_DIR="$SKILL_DIR" STELE_CLAUDE_SKILLS="$SKILL_HOME/claude" \
+  STELE_CODEX_SKILLS="$SKILL_HOME/codex" "$STELE" skill install > /dev/null \
+  || die "skill 重复安装失败"
+STELE_SKILL_DIR="$SKILL_DIR" STELE_CLAUDE_SKILLS="$SKILL_HOME/claude" \
+  STELE_CODEX_SKILLS="$SKILL_HOME/codex" "$STELE" skill status --json \
+  | grep -q '"current":true' || die "status 应报告内容与当前版本一致"
+STELE_SKILL_DIR="$SKILL_DIR" STELE_CLAUDE_SKILLS="$SKILL_HOME/claude" \
+  STELE_CODEX_SKILLS="$SKILL_HOME/codex" "$STELE" skill uninstall > /dev/null \
+  || die "skill 卸载失败"
+[ ! -e "$SKILL_DIR/SKILL.md" ] || die "卸载后 SKILL.md 还在"
+[ ! -e "$SKILL_HOME/claude/stele" ] || die "卸载后 claude 软链还在"
+printf '  装 / 幂等 / 状态 / 卸载 通过\n'
 
 printf '\n全部通过\n'

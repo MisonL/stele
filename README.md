@@ -53,8 +53,9 @@ stele version && stele doctor && stele ls
 
 skill 的内容随二进制内嵌：`stele skill install` 把 `SKILL.md` 放到
 `~/.agents/skills/stele/`，并给已存在的 `~/.claude/skills`、`~/.codex/skills`
-建软链（Windows 上没有软链权限时退化为复制一份）。`status` 只读报告，
-`uninstall` 只删自己放下的东西。
+建软链（Windows 上没有软链权限时退化为复制一份）。覆盖旧内容前会先留一份
+`SKILL.md.bak-stele`；`uninstall` 只删自己写下的东西，用户改过的、没标记的、
+指向别处的软链都保留并说明。`status` 只读报告装没装、是不是当前版本。
 
 或者从源码构建（要 Go 1.25+）：
 
@@ -94,7 +95,7 @@ stele ls
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥、跨作用域同名、孤儿目录；发现问题 exit 1 |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
-| `stele skill install\|status\|uninstall` | 管理 Agent skill（内容随二进制内嵌；`--dry-run` 只打印计划） |
+| `stele skill install\|status\|uninstall [--dry-run] [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，
@@ -176,7 +177,7 @@ make docker       # Linux 容器专项（大小写碰撞、并行写、权限）
 ## 回退
 
 ```sh
-./install.sh --uninstall     # 删规则段（还原到原字节）、删 skill 软链与目录
+./install.sh --uninstall     # 删规则段（还原到原字节）、撤掉 stele 装的 skill
 rm -rf ~/.stele                # 记忆在这里；要留档就先拷走
 rm ~/.local/bin/stele
 ```

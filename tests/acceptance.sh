@@ -6,7 +6,8 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # 先确认 HERE 真的是仓库根：脚本被复制到别处时 dirname 推导会指向 /，
 # 后面 cp -R "$HERE" 就会去复制整个文件系统根。
-[ -f "$HERE/internal/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
+[ -f "$HERE/internal/rules/AGENTS.md.block" ] && [ -f "$HERE/internal/skill/SKILL.md" ] \
+  && [ -f "$HERE/install.sh" ] || {
   printf '找不到仓库根（HERE=%s）；请从仓库内运行本脚本\n' "$HERE" >&2
   exit 1
 }
@@ -113,6 +114,9 @@ printf '  add / ls 通过\n'
 say "卸载还原与真实家目录零改动"
 ( cd "$BUILD" && HOME="$FAKE" ./install.sh --uninstall > /dev/null ) || die "uninstall 失败"
 cmp -s "$FAKE/AGENTS.before.md" "$FAKE/.agents/AGENTS.md" || die "卸载后主档未逐字节还原"
+[ ! -e "$FAKE/.agents/skills/stele/SKILL.md" ] || die "卸载后 skill 文件还在"
+[ ! -L "$FAKE/.claude/skills/stele" ] || die "卸载后 claude skill 软链还在"
+[ ! -L "$FAKE/.codex/skills/stele" ] || die "卸载后 codex skill 软链还在"
 if [ -n "$REAL_HASH" ]; then
   NOW=$(sha256 "$REAL_AGENTS")
   [ "$NOW" = "$REAL_HASH" ] || die "真实 AGENTS.md 被改动了"

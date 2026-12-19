@@ -8,8 +8,8 @@ import (
 
 // runSkill 管理 Agent skill 的安装、卸载与状态。
 //
-//	stele skill install    装 skill（幂等；升级时覆盖规范位置的文件）
-//	stele skill uninstall  移除 skill 与各 harness 的软链
+//	stele skill install    装 skill（幂等；覆盖前会备份原内容）
+//	stele skill uninstall  移除 skill 与各 harness 的接入口
 //	stele skill status     报告落点与状态，不写任何东西
 //
 // skill 内容随二进制内嵌：纯下载二进制的用户也能装，不必 clone 仓库。
@@ -27,7 +27,10 @@ func (c *ctx) runSkill(argv []string) int {
 	if len(p.pos) > 0 {
 		return c.usage("skill 不接受位置参数")
 	}
-	layout := skill.DefaultLayout()
+	layout, err := skill.DefaultLayout()
+	if err != nil {
+		return c.fail("%v", err)
+	}
 
 	switch argv[0] {
 	case "install", "uninstall":
@@ -38,14 +41,24 @@ func (c *ctx) runSkill(argv []string) int {
 		} else {
 			res, err = skill.Uninstall(layout, dry)
 		}
+		// 出错也把已经做掉的部分报出来：调用方要知道做到了哪一步，
+		// 而不是只看到「失败」却不知道文件改了没有。
+		if p.boolean("json") {
+			if code := c.writeJSON(res); code != 0 {
+				return code
+			}
+		} else {
+			if res.Message != "" {
+				fmt.Fprintln(c.out, res.Message)
+			}
+			c.printLinks(res.Links)
+			for _, w := range res.Warnings {
+				fmt.Fprintf(c.out, "注意: %s\n", w)
+			}
+		}
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		if p.boolean("json") {
-			return c.writeJSON(res)
-		}
-		fmt.Fprintln(c.out, res.Message)
-		c.printLinks(res.Links)
 		return 0
 
 	case "status":

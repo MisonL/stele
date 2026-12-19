@@ -33,6 +33,9 @@
 
 1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`stele` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
 2. **skill 只放一份。** `~/.agents/skills/stele/SKILL.md`，其余靠软链。复制四份必然漂移。
+   唯一的例外是 Windows：没开开发者模式时建不了软链，`stele skill install` 会在
+   harness 目录复制一份并留下 `.stele-managed` 标记。那份归 stele 管，每次 install
+   都用内嵌内容刷新，不会漂成第四个版本；卸载也只按标记撤自己那份。
 3. **不碰 hook。** Claude 的 hooks、Codex 的 `hooks.json`、dsh 的桥接 `configPath`（指向 `~/.orca/agent-hooks/dsh-hooks.json`）都已归 Orca 管。抢这条通道会与 Orca 冲突，而 `stele` 不需要它。
 
 ## 已完成的验收（隔离环境，未改真实配置）
