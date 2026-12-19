@@ -114,7 +114,7 @@ func DefaultLayout() (Layout, error) {
 type LinkReport struct {
 	Dir    string `json:"dir"`
 	Path   string `json:"path"`
-	Action string `json:"action"`           // created | updated | unchanged | skipped | removed | absent
+	Action string `json:"action"`           // installed | created | updated | unchanged | skipped | removed | absent
 	Mode   string `json:"mode,omitempty"`   // link | copy
 	Detail string `json:"detail,omitempty"` // 需要人知道的原因（被跳过、退化成复制）
 }
@@ -144,8 +144,9 @@ type StatusResult struct {
 
 // Install 写入规范目录的 SKILL.md，并把 skill 接进各 harness。
 //
-// 幂等：内容一致就不动。规范位置的文件由本工具生成，升级时覆盖——但覆盖前
-// 会先留一份备份（只留第一次），用户手改过的内容不会凭空消失。
+// 幂等：内容一致就不动 SKILL.md。规范位置的文件由本工具生成，升级时覆盖——
+// 覆盖前若内容不是我们上次写的，先留一份备份（每次刷新），用户手改过的内容不会
+// 凭空消失。标记缺失时会补写（v0.4.4 升上来的机器靠这一步才能卸载）。
 // harness 侧：不指向规范目录的软链、没带标记的真实目录，一律不动。
 func Install(l Layout, dryRun bool) (Result, error) {
 	res := Result{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName),
@@ -328,8 +329,12 @@ func writeSkill(dir string, dryRun bool) (writeOutcome, error) {
 			return out, fmt.Errorf("写入 %s 失败: %w", file, err)
 		}
 	}
-	if err := writeFile(filepath.Join(dir, markerName), []byte(hashOf(content)), 0o644); err != nil {
-		return out, fmt.Errorf("写入 %s 标记失败: %w", dir, err)
+	marker := filepath.Join(dir, markerName)
+	want := hashOf(content)
+	if raw, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(raw)) != want {
+		if err := writeFile(marker, []byte(want), 0o644); err != nil {
+			return out, fmt.Errorf("写入 %s 标记失败: %w", dir, err)
+		}
 	}
 	return out, nil
 }
@@ -412,8 +417,8 @@ func installLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 			return rep, err
 		}
 		rep.Action, rep.Mode = outcome.action, "copy"
-		if outcome.backup != "" {
-			rep.Detail = fmt.Sprintf("原内容不是 stele 写的，已备份到 %s", outcome.backup)
+		if len(outcome.warnings) > 0 {
+			rep.Detail = strings.Join(outcome.warnings, "；")
 		}
 		return rep, nil
 	}
@@ -490,8 +495,9 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 			rep.Detail = "目录里的 SKILL.md 被改过，不是 stele 写的内容，未改动"
 			return rep, nil
 		}
-		// 复制目录里只该有 SKILL.md 和标记两个条目；有别的东西就整目录保留。
-		extra, xerr := dirExtras(rep.Path, FileName, markerName)
+		// .stele-backup 是 stele 自己放的备份，不能挡住卸载；里面有别的
+		// 用户文件时才整目录保留。
+		extra, xerr := dirExtras(rep.Path, FileName, markerName, backupName)
 		if xerr != nil {
 			return rep, xerr
 		}
@@ -500,6 +506,10 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 			rep.Detail = fmt.Sprintf("目录里有 %d 个非 stele 文件（%s），未改动",
 				len(extra), strings.Join(extra, "、"))
 			return rep, nil
+		}
+		backupKept := false
+		if _, err := os.Stat(filepath.Join(rep.Path, backupName)); err == nil {
+			backupKept = true
 		}
 		rep.Action, rep.Mode = "removed", "copy"
 		if dryRun {
@@ -510,6 +520,11 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 		}
 		if err := os.Remove(filepath.Join(rep.Path, markerName)); err != nil && !os.IsNotExist(err) {
 			return rep, fmt.Errorf("删除 %s 失败: %w", filepath.Join(rep.Path, markerName), err)
+		}
+		if backupKept {
+			// 备份是用户上次写的内容，留着；目录不空，删不掉也不该删。
+			rep.Detail = fmt.Sprintf("已撤掉 stele 的文件，目录保留：里面是你的备份 %s", backupName)
+			return rep, nil
 		}
 		if err := os.Remove(rep.Path); err != nil && !os.IsNotExist(err) {
 			return rep, fmt.Errorf("移除复制目录 %s 失败: %w", rep.Path, err)

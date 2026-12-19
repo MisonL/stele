@@ -708,3 +708,92 @@ func TestStatusReportsDanglingSymlink(t *testing.T) {
 		}
 	}
 }
+
+// 备份每次覆盖前刷新为最新一份：用户第二次修改的内容不能被「只留第一次」丢掉。
+func TestBackupRefreshesToLatestContent(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	first := "第一版用户内容\n"
+	if err := os.WriteFile(path, []byte(first), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	second := "第二版用户内容\n"
+	if err := os.WriteFile(path, []byte(second), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(l.Canonical, backupName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != second {
+		t.Fatalf("备份应是最近一次的用户内容，实际 %q", got)
+	}
+}
+
+// 复制目录里只有 stele 的文件 + 用户的备份：卸载要撤掉 stele 的文件、留下备份与目录。
+func TestUninstallCopyDirRemovesOwnFilesKeepsBackup(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	edited := Content() + "\n## 我的备注\n"
+	if err := os.WriteFile(filepath.Join(link, FileName), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(l, false); err != nil { // 生成备份 + 覆盖
+		t.Fatal(err)
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range res.Links {
+		if rep.Path == link {
+			if rep.Action != "removed" {
+				t.Fatalf("应有 stele 的文件被撤掉，实际 %s（%s）", rep.Action, rep.Detail)
+			}
+			if !strings.Contains(rep.Detail, backupName) {
+				t.Fatalf("要说明备份留在目录里: %q", rep.Detail)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(link, FileName)); !os.IsNotExist(err) {
+		t.Fatal("SKILL.md 应已撤掉（否则 harness 还会加载它）")
+	}
+	if _, err := os.Stat(filepath.Join(link, backupName)); err != nil {
+		t.Fatal("用户的备份被删了")
+	}
+}
+
+// 只读的规范目录上，内容一致的重复安装不该失败（标记也不需要重写）。
+func TestInstallOnReadOnlyDirWhenAlreadyCurrent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的只读属性语义不同")
+	}
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(l.Canonical, 0o555); err != nil {
+		t.Skipf("改不了目录权限: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(l.Canonical, 0o755) })
+	res, err := Install(l, false)
+	if err != nil {
+		t.Fatalf("只读目录上的幂等安装不该失败: %v", err)
+	}
+	if res.Action != "unchanged" {
+		t.Fatalf("应报 unchanged，实际 %s", res.Action)
+	}
+}
