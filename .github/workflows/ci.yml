@@ -83,6 +83,11 @@ jobs:
       - name: 文件锁互斥（LockFileEx）
         run: go test ./internal/store -run TestLock -v
 
+      # 探路：把全量测试也跑起来，看清哪些断言是 Unix 专属假设。
+      # 失败清单出来后逐条处理（能适配的适配，适配不了的显式 skip 并说明）。
+      - name: 全量单元测试（探路）
+        run: go test ./...
+
   fuzz-seeds:
     name: fuzz（种子语料）
     runs-on: ubuntu-latest
