@@ -658,3 +658,29 @@ func TestPatchCRLFReplacePathIsStable(t *testing.T) {
 		t.Fatalf("CRLF 主档上二次安装不幂等: action=%s changed=%v", action, changed)
 	}
 }
+
+// CRLF 主档 + 文件末尾没有换行：往返要仍然逐字节回到原样。
+func TestPatchCRLFDocumentWithoutTrailingNewline(t *testing.T) {
+	doc := "# 总则\r\n\r\n第一段。\r\n\r\n## 第二部分\r\n\r\n正文。"
+	installed, action, changed, err := Patch(doc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionInserted || !changed {
+		t.Fatalf("应插入，实际 action=%s changed=%v", action, changed)
+	}
+	again, action, changed, err := Patch(installed, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != installed || action != ActionAbsent || changed {
+		t.Fatalf("二次安装不幂等: action=%s changed=%v", action, changed)
+	}
+	back, _, _, err := Patch(installed, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back != doc {
+		t.Fatalf("往返后不逐字节一致:\n原: %q\n回: %q", doc, back)
+	}
+}
