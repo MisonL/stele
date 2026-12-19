@@ -594,6 +594,9 @@ func statusLink(l Layout, dir string) (LinkReport, error) {
 			return rep, xerr
 		}
 		switch {
+		case rerr != nil && !os.IsNotExist(rerr):
+			// 读不到不等于没有：权限错误要报出来，别让用户以为没装。
+			return rep, fmt.Errorf("读取 %s 失败: %w", filepath.Join(rep.Path, FileName), rerr)
 		case rerr != nil:
 			rep.Action, rep.Detail = "skipped", "复制目录里没有 SKILL.md"
 		case len(extra) > 0:

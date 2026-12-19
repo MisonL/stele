@@ -892,3 +892,29 @@ func TestStatusReportsCopyDirExtrasAndBackup(t *testing.T) {
 		}
 	}
 }
+
+// 复制目录里的 SKILL.md 读不到（权限）要报错，不能当成「没有 SKILL.md」——
+// 那会让用户以为没装、或者以为装了又没了。
+func TestStatusReportsUnreadableCopyDirFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的权限位语义不同")
+	}
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	path := filepath.Join(link, FileName)
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Skipf("改不了权限: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	if os.Geteuid() == 0 {
+		t.Skip("root 读得到 0000 的文件")
+	}
+	if _, err := Status(l); err == nil {
+		t.Fatal("读不到复制目录里的 SKILL.md 时应报错，而不是当成不存在")
+	}
+}

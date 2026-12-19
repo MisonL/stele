@@ -744,6 +744,9 @@ func TestPatchCRLFUninstallReinstallKeepsEOL(t *testing.T) {
 // 还原，见 TestApplyCRLFFileRoundTrip / TestUninstallRestoresBytesFromBackup。
 // 这里钉住纯函数路径上仍然成立的三条：用户内容不丢、装两次结果一样、卸完再装
 // 后用户文本仍在。
+//
+// 刻意不钉字节：这一例恰好逐字节一致，但那是输入的巧合，不是契约——把它写成
+// 断言等于把降级钉死成规范。
 func TestPatchMixedDocumentKeepsInvariants(t *testing.T) {
 	doc := "## 标题\r\n第一行\r\n\n裸 LF 行\n"
 	installed, action, changed, err := Patch(doc, DefaultBlock(), false)
