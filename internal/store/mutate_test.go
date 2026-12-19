@@ -335,3 +335,101 @@ func TestHandWrittenFileFallback(t *testing.T) {
 		t.Fatalf("when 降级取值不对: %q", entry.Doc.When)
 	}
 }
+
+// 改名时若上次的中间态还在（崩溃残留），不能直接把它覆盖掉——那份内容就没了。
+func TestRenameKeepsLeftoverTrash(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(sc.Dir, ".stele-trash-"+res.File)
+	kept := "---\ntitle: 旧内容\nwhen: x\n---\n\n上次崩溃留下的内容\n"
+	if err := os.WriteFile(leftover, []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 改名（改标题会触发改名路径）。
+	out, err := sc.Edit(EditRequest{File: res.File, ETag: res.ETag, Title: "新标题", SetTitle: true})
+	if err != nil {
+		t.Fatalf("改名应成功: %v", err)
+	}
+	if !out.Renamed {
+		t.Fatal("应是改名")
+	}
+	data, err := os.ReadFile(leftover)
+	if err != nil {
+		t.Fatalf("残留文件应还在: %v", err)
+	}
+	if string(data) != kept {
+		t.Fatalf("残留内容被覆盖了: %q", string(data))
+	}
+	// 新记忆在别处，旧的中间态另存了一份。
+	if _, err := os.Stat(filepath.Join(sc.Dir, out.File)); err != nil {
+		t.Fatalf("新文件应存在: %v", err)
+	}
+}
+
+// Edit / Remove 的软链检查必须在目录锁内（与 Add 一致），
+// 否则检查与操作之间存在 TOCTOU 窗口。
+//
+// 这里用「软链被拒之后目录里应留下 .stele.lock」来钉住顺序：锁文件是
+// acquireLock 里 O_CREATE 建出来的，检查在锁外的话这个文件不会出现。
+// 两个操作各用一个全新目录——否则先跑的那个会替后跑的那个建出锁文件。
+func TestEditAndRemoveRejectSymlinkedFile(t *testing.T) {
+	// 软链指向目录外的普通文件：这样「读它」本身不会失败，拒绝只能来自软链检查。
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	outsideData := []byte("---\ntitle: 外部\nwhen: x\n---\n\n外部内容\n")
+	if err := os.WriteFile(outside, outsideData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scopeWithSymlink := func(t *testing.T) *Scope {
+		t.Helper()
+		sc := newTestScope(t)
+		if err := sc.Ensure(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(sc.Dir, "link.md")); err != nil {
+			t.Skipf("当前环境不支持软链: %v", err)
+		}
+		return sc
+	}
+	lockExists := func(t *testing.T, sc *Scope) bool {
+		t.Helper()
+		_, err := os.Lstat(filepath.Join(sc.Dir, lockFileName))
+		return err == nil
+	}
+
+	t.Run("edit", func(t *testing.T) {
+		sc := scopeWithSymlink(t)
+		_, err := sc.Edit(EditRequest{File: "link.md", ETag: "x", Body: "y", SetBody: true})
+		if err == nil {
+			t.Fatal("Edit：目标是软链时必须拒绝")
+		}
+		if !strings.Contains(err.Error(), "软链") {
+			t.Fatalf("错误应说明是软链: %v", err)
+		}
+		if !lockExists(t, sc) {
+			t.Fatalf("软链检查应在取锁之后做（目录里应留下 %s）", lockFileName)
+		}
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		sc := scopeWithSymlink(t)
+		// etag 用目录外文件内容的真实 etag：没有软链检查的话，Remove 会「成功」
+		// （把软链本身删掉），这条断言就分得出有没有检查。
+		if _, err := sc.Remove("link.md", ETag(outsideData)); err == nil {
+			t.Fatal("Remove：目标是软链时必须拒绝")
+		} else if !strings.Contains(err.Error(), "软链") {
+			t.Fatalf("Remove 的错误应说明是软链: %v", err)
+		}
+		if !lockExists(t, sc) {
+			t.Fatalf("软链检查应在取锁之后做（目录里应留下 %s）", lockFileName)
+		}
+	})
+
+	// 目录外的文件不能被改。
+	data, err := os.ReadFile(outside)
+	if err != nil || !strings.Contains(string(data), "外部内容") {
+		t.Fatalf("目录外的文件不该被动过: %v %q", err, string(data))
+	}
+}

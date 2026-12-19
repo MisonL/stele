@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"stele/internal/guard"
 	"stele/internal/store"
 )
 
@@ -40,16 +41,34 @@ func itemFor(sc *store.Scope, e store.Entry) itemJSON {
 
 // listLine 渲染一行：ID  AGE  TITLE — WHEN。
 func listLine(e store.Entry) string {
-	line := fmt.Sprintf("%s  %s  %s", e.ID(), ageOf(e.MTime), e.Doc.Title)
+	line := fmt.Sprintf("%s  %s  %s", displayName(e.ID()), ageOf(e.MTime), displayName(e.Doc.Title))
 	if e.Doc.When != "" {
 		when := e.Doc.When
 		// 截断的 when 不加省略号会被当成完整句子。
 		if r := []rune(when); len(r) > store.WhenLimit {
 			when = string(r[:store.WhenLimit]) + "…"
 		}
-		line += " — " + when
+		line += " — " + displayName(when)
 	}
 	return line
+}
+
+// displayName 把文件名里的控制字符转成可见形式再打印。
+// 手写 .md 是受支持的输入：文件名叫 "\x1b[31mred.md" 时，原样打印会把终端染色、
+// 甚至伪造一行输出。JSON 模式不受影响（编码器自己转义）。
+func displayName(s string) string {
+	if !guard.HasControlChar(s) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if guard.IsControlRune(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (c *ctx) runLs(argv []string, footer bool) int {

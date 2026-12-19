@@ -201,6 +201,15 @@ func validateReadName(name string) error {
 	switch {
 	case name == "":
 		return fmt.Errorf("%w: 文件名为空", guard.ErrInvalidName)
+	case strings.HasPrefix(name, "."):
+		// 点开头的是 stele 自己的中间态（.stele-trash-*、.stele-tmp-*）与隐藏文件：
+		// ls 看不见它们，却能被 cat 读到、还能被 edit——这类要拒。
+		//
+		// 控制字符与 Windows 保留设备名反而**不能**在读路径拒：它们可能是写路径
+		// 还没收紧时落下的、或用户手写的文件。读路径拒掉它们会让记忆既读不到
+		// 也删不掉，更糟的是 doctor 的密钥扫描会静默跳过它们。这类名字由 doctor
+		// 报 bad_name 提示级，读照常允许（ls/find/cat 的输出会转义控制字符）。
+		return fmt.Errorf("%w: 文件名不能以 . 开头", guard.ErrInvalidName)
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
 	case name == "." || name == "..":

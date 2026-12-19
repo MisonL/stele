@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+
 - `find`、`stele cat` 的「现有：…」列表、doctor 的跨作用域同名检查仍用 `List()`：
   读不动的文件被静默跳过——检索结果少了文件却不报错，「没搜到」会被当成「不存在」。
   现在这三处都改用 `ListDetailed()`：读不动的文件会被点名（`find` 报到 stderr 并返回 1）。
@@ -21,8 +22,26 @@
   提示改成「install 会拒绝改写，请先手工检查」。
 - `doctor` 的跨作用域同名报告的是小写 id：大小写敏感的文件系统上文件叫 `Topic.md`，
   报告里的 `topic` 照着根本找不到文件。现在报真实文件名与真实 id。
-
-### Changed
+- `stele ls`/`find`/`cat`/`doctor` 的文本模式原样打印文件名与标题：手写的 `.md` 文件名或
+  标题里带 ANSI 转义序列时，会把终端染色、甚至伪造一行输出。现在打印前把控制字符转成
+  `\xNN`（覆盖标题、when、文件名列表、歧义提示、问题行、写操作回显；`--json` 本来就会
+  转义）。注意：这类文件名在列表里显示的是转义形式（`\xNN`），这个形式不是合法 id，
+  要读它得按原始字节拼出来（`$'z\x1b[31m'`）。
+- 读路径对**隐藏的中间态**太松：`cat .stele-trash-xxx.md`（改名残留，`ls` 看不见）读得到、
+  还能 `edit`。现在点开头的名字在 cat/edit/rm 里都是用法错误（2）。
+- 写路径对 Windows 保留设备名（`NUL.md`、`CON.md`、`COM1.md`，含 `NUL.tar.gz.md` 这类
+  按第一个点判断的形式）、控制字符与保留名（`MEMORY.md`）没有校验：在 Unix 上落盘正常，
+  拿到 Windows 上用不了，或者落成一个与标题对不上的名字（`add --title NUL` →
+  `NUL-2.md`，`add --title memory` → `memory-2.md`，两者都用「标题」查不到）。
+  现在写路径拒绝并给出可执行的说法（exit 2，报错里带出标题与实际落成的文件名）。
+  **读路径仍允许**已存在的这类文件：拒读会让记忆既读不到也删不掉，更会让 doctor 的
+  密钥扫描静默跳过它们；doctor 改为报 `bad_name` 提示级。
+- doctor 对改名残留与原子写临时文件说「可删」，但 `stele rm` 不收点开头的名字——
+  实际上只能手工删。提示文案改成说清这一点。
+- `stele sync --dry-run` 仍会创建 `~/.stele/global`：「只是看看」的命令在用户家目录里
+  建出了目录。现在 dry-run 什么都不建。
+- `stele add` 的跨作用域同名提醒打在 stdout 上：stdout 是命令的正经输出（脚本会拿它
+  解析），提醒不该混进去。现在提醒走 stderr。
 - `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
   显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
 - 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
@@ -36,12 +55,42 @@
   存储（其余命令照旧在存储不可用时报错）。
 - `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
   `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
+- `Edit` / `Remove` 的软链检查在取目录锁**之前**做（`Add` 在锁内）：检查与操作之间
+  存在 TOCTOU 窗口——文件可能在两步之间被换成指向目录外的软链。三处现在统一在锁内检查。
+  副作用：被软链拒绝的 `edit`/`rm` 现在会在目录里留下 `.stele.lock`（以前不会）。
+- 改名时若上次的中间态还在（崩溃残留 `.stele-trash-<file>`），`atomicfile.Replace` 会
+  直接把它覆盖，那份内容就没了。现在残留会被避开（改名另存 `.stele-trash-<file>.1`），
+  `doctor` 仍会把它报出来。
+- `sync` 写的 `.gitignore` 忽略的是 `*.tmp`，而实现真正产生的临时文件叫
+  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留是未跟踪文件，会一直留在
+  `git status` 里（`git ls-files --others` 能看到；提交用的是显式清单，不会误提交）。
+  现在忽略 `.stele-tmp-*` 与 `.stele-trash-*`，并会把老安装的旧版 `.gitignore` 升级掉
+  （DESIGN §9 同步）。
+- `SECURITY.md` 说「作用域目录必须是真实目录」，而 DESIGN §8 与实现都**允许记忆目录
+  本身是软链**（有意设计：家目录在别的盘上很常见）。现在 SECURITY.md 改成准确口径：
+  目录本身可以是软链，但目录以下每一级都不许是软链。
+- `stele rm` 不可撤销（没有回收站）此前只在 DESIGN 里间接提到，README 的命令表没写。
+  现在 README 明确写出，并提示删前先 `stele cat` 看一眼。
 
+### Changed
+
+- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
+  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
+- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
+  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
+- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
+  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
+  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
+  拒绝 `--scope all`（写必须落到一个具体作用域）。
+- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
+  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
+  存储（其余命令照旧在存储不可用时报错）。
+- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
+  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
   `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
   **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
   `action` 字段（`add`/`edit`/`rm`）。
-
 
 ## [0.5.2] - 2026-12-19
 
