@@ -688,6 +688,9 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 // 读路径不能比写路径松：点开头的是 stele 自己的中间态，ls 看不见却能被 cat 读到；
 // 控制字符与 Windows 保留设备名也要挡住。
 func TestReadPathRejectsHiddenAndUnsafeNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符：这类文件建不出来")
+	}
 	home, _ := setupRepo(t)
 	gdir := filepath.Join(home, "global")
 	if err := os.MkdirAll(gdir, 0o700); err != nil {
@@ -715,6 +718,9 @@ func TestReadPathRejectsHiddenAndUnsafeNames(t *testing.T) {
 
 // ls 的文本输出不能把文件名里的控制字符原样打到终端。
 func TestLsEscapesControlCharsInNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符：这类文件建不出来")
+	}
 	home, _ := setupRepo(t)
 	gdir := filepath.Join(home, "global")
 	if err := os.MkdirAll(gdir, 0o700); err != nil {
@@ -733,6 +739,22 @@ func TestLsEscapesControlCharsInNames(t *testing.T) {
 	}
 	if !strings.Contains(out, `\x1b`) {
 		t.Fatalf("应把控制字符转成可见形式:\n%q", out)
+	}
+}
+
+// displayName 的控制字符转义本身（不依赖文件系统，跨平台都测）。
+func TestDisplayNameEscapesControlChars(t *testing.T) {
+	if got := displayName("正常名字"); got != "正常名字" {
+		t.Fatalf("正常名字应原样返回: %q", got)
+	}
+	if got := displayName("带\x1b[31m红\x1b[0m"); strings.Contains(got, "\x1b") {
+		t.Fatalf("转义后不该还有裸 ESC: %q", got)
+	}
+	if got := displayName("a\nb"); !strings.Contains(got, `\x0a`) {
+		t.Fatalf("换行应转成 \\x0a: %q", got)
+	}
+	if got := displayName("a\x7fb"); !strings.Contains(got, `\x7f`) {
+		t.Fatalf("DEL 应转成 \\x7f: %q", got)
 	}
 }
 
