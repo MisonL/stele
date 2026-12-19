@@ -56,6 +56,23 @@ func eolAt(head, tail string) string {
 	case strings.HasPrefix(tail, "\n"):
 		return "\n"
 	}
+	// 接缝处没有终止符（head 以内容结尾且 tail 为空，或接缝两侧是内容）：
+	// 往外找最近的终止符，仍然只看规则段之外的文本。
+	// 不这么做的话，CRLF 主档会拿到 LF 段——尤其是「卸载再装」这条日常路径：
+	// 卸载会吃掉尾部的分隔空行，下一次安装的接缝就没终止符了。
+	if i := strings.LastIndexByte(head, '\n'); i >= 0 {
+		if i > 0 && head[i-1] == '\r' {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	if j := strings.IndexByte(tail, '\n'); j >= 0 {
+		if j > 0 && tail[j-1] == '\r' {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	// 整篇都没有终止符（或文件里只有规则段）：按 LF 写，之后的安装会稳定在 LF。
 	return "\n"
 }
 

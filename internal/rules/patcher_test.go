@@ -684,3 +684,52 @@ func TestPatchCRLFDocumentWithoutTrailingNewline(t *testing.T) {
 		t.Fatalf("往返后不逐字节一致:\n原: %q\n回: %q", doc, back)
 	}
 }
+
+// 接缝处没有终止符时，要往外看最近的终止符：CRLF 主档不能拿到 LF 段。
+func TestPatchCRLFDocWithUnterminatedJunction(t *testing.T) {
+	for _, doc := range []string{
+		"# Title\r\npara",
+		"# Title\r\n ",
+		"没有标题的文档\r\n只有正文",
+	} {
+		out, _, _, err := Patch(doc, DefaultBlock(), false)
+		if err != nil {
+			t.Fatalf("%q: %v", doc, err)
+		}
+		i, j := strings.Index(out, StartMarker), strings.Index(out, EndMarker)
+		if i < 0 || j < 0 {
+			t.Fatalf("%q 规则段没插进去", doc)
+		}
+		seg := out[i:j]
+		if !strings.Contains(seg, "\r\n") {
+			t.Fatalf("%q 的规则段应是 CRLF: %q", doc, seg)
+		}
+		if strings.Contains(strings.ReplaceAll(seg, "\r\n", ""), "\n") {
+			t.Fatalf("%q 的规则段里混进了裸 LF: %q", doc, seg)
+		}
+	}
+}
+
+// 「卸载后再装」这条日常路径不能把 CRLF 主档的段翻成 LF。
+func TestPatchCRLFUninstallReinstallKeepsEOL(t *testing.T) {
+	doc := "没有标题的文档\r\n只有正文\r\n"
+	once, _, _, err := Patch(doc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, _, _, err := Patch(once, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, _, err := Patch(removed, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, j := strings.Index(again, StartMarker), strings.Index(again, EndMarker)
+	if i < 0 || j < 0 {
+		t.Fatal("规则段没插进去")
+	}
+	if seg := again[i:j]; !strings.Contains(seg, "\r\n") {
+		t.Fatalf("卸载再装后规则段变成了 LF: %q", seg)
+	}
+}
