@@ -1,12 +1,22 @@
+//go:build unix || windows
+
 package store
 
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// lockReadyMarker 是子进程报到「我到加锁点了」的标记文件。
+//
+// 没有它，跨进程测试会假绿：子进程从拉起到真正调用 acquireLock 之间有启动
+// 时间（Windows runner 上还可能被杀软扫一下），父进程在这段窗口里等不到子进程
+// 退出，于是「无操作的锁」也能满足断言——锁到底有没有生效根本没被测到。
+const lockReadyMarker = ".stele-lock-helper-ready"
 
 // 锁必须真的互斥：先拿住一把，第二个申请者要一直等到释放。
 // 这条在 unix 走 flock、Windows 走 LockFileEx + 进程内互斥；
@@ -69,6 +79,27 @@ func TestLockExcludesOtherProcess(t *testing.T) {
 	wait := make(chan error, 1)
 	go func() { wait <- cmd.Wait() }()
 
+	// 先等子进程报到「已到加锁点」，再开始计「它还没退出」的窗口。
+	// 少了这一步，子进程还没跑到 acquireLock 时这段等待也成立，锁是空操作也全绿。
+	ready := filepath.Join(dir, lockReadyMarker)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-wait:
+			lock.release()
+			t.Fatalf("子进程还没到加锁点就退出了（err=%v）\n%s", err, out.String())
+		case <-time.After(25 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			lock.release()
+			_ = cmd.Process.Kill()
+			t.Fatalf("子进程 30 秒内没到加锁点\n%s", out.String())
+		}
+	}
+
 	// 子进程应当阻塞在加锁上，不能先退出。
 	select {
 	case err := <-wait:
@@ -89,11 +120,15 @@ func TestLockExcludesOtherProcess(t *testing.T) {
 	}
 }
 
-// 被父测试以子进程身份拉起：拿到锁、放锁、退出。
+// 被父测试以子进程身份拉起：报就绪 → 拿到锁 → 放锁 → 退出。
 func TestLockHelperProcess(t *testing.T) {
 	dir := os.Getenv("STELE_LOCK_HELPER_DIR")
 	if dir == "" {
 		t.Skip("只在 TestLockExcludesOtherProcess 拉起时运行")
+	}
+	// 先报就绪，父进程才开始计「它还没退出」的窗口。
+	if err := os.WriteFile(filepath.Join(dir, lockReadyMarker), []byte("ready\n"), 0o600); err != nil {
+		t.Fatalf("写就绪标记失败: %v", err)
 	}
 	l, err := acquireLock(dir)
 	if err != nil {
