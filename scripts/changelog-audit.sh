@@ -41,6 +41,14 @@ current=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' "$VERSION_FILE")
 
 grep -q "^## \[Unreleased\]" "$CHANGELOG" || problem "CHANGELOG 缺少 [Unreleased] 段"
 
+# 结构也要对得上。真实事故（2026-12-19）：一次搬移条目的编辑把 "# Changelog" 标题
+# 整行切掉、并在段尾留下一行孤立的 "Unreleased]" 残片——上面的检查只看 [Unreleased]
+# 这个标题在不在，照常报「一致」。首行与首个段落这两条能把这类破坏拦住。
+first_line=$(head -n 1 "$CHANGELOG")
+[ "$first_line" = "# Changelog" ] || problem "CHANGELOG 第一行应是「# Changelog」（当前是「${first_line}」）"
+first_heading=$(grep -m1 '^## \[' "$CHANGELOG" | sed 's/^\(## \[[^]]*\]\).*/\1/')
+[ "$first_heading" = "## [Unreleased]" ] || problem "CHANGELOG 的第一个段落应是 ## [Unreleased]（当前是 ${first_heading}）"
+
 # 带 v 前缀的三段式 tag（版本序）；earliest 是 tag 纪律起点
 tags=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V || true)
 earliest_tag_ver=${tags%%$'\n'*}
