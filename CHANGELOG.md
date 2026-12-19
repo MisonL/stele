@@ -13,11 +13,13 @@
   （别的仓库的记忆目录）。任何同时用了 project 与 global、或有第二个仓库的装机，
   `stele doctor` 都会恒 exit 1，健康检查失去区分能力。两条都降为提示级——仍然报出来，
   只是不影响退出码。
-- `stele doctor --scope global` 在别的仓库有记忆目录时会误报「不属于当前仓库的记忆
-  目录」并 exit 1：孤儿项目目录的检查拿「这次请求的 scope 里有没有 project」来定位
-  当前仓库，`--scope global` 时拿到空值，于是把 `projects/` 下所有目录（包括当前
-  仓库自己的）都报成问题。跨仓库使用（本工具的常态）下这条命令恒红。现在只在检查
-  范围包含 project 时才报孤儿目录。
+- `stele doctor --scope global` 会把当前仓库自己的 `projects/` 目录也误报成「不属于
+  当前仓库的记忆目录」：定位当前仓库 id 时用的是「这次请求的 scope 里有没有 project」，
+  `--scope global` 时拿到空值，于是拿空串去比对、所有目录（含自己的）都被当成孤儿。
+  现在当前仓库 id 与请求的 scope 无关地解析（`--scope all` 取 project scope）：`--scope
+  global` 也能认出自己的目录、不报它；不在 git 仓库里时文案改说「当前目录不在 git
+  仓库里，无法判断这个项目目录是不是孤儿」，不再谎称「不属于当前仓库」。孤儿目录始终
+  可见（Linux 容器专项第 6 步钉着这条），但只是提示级、不影响退出码。
 - `stele skill status` 与 `stele skill uninstall` 对复制目录的判断粒度不一致：目录里
   还有用户文件时卸载会整目录跳过，status 却仍报 `unchanged`。现在两边一致——status
   会列出多余文件并说明卸载不会动它；目录里只有 stele 的文件加你的 `.stele-backup`
