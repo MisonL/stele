@@ -90,12 +90,17 @@ func TestLockExcludesOtherProcess(t *testing.T) {
 		select {
 		case err := <-wait:
 			lock.release()
-			t.Fatalf("子进程还没到加锁点就退出了（err=%v）\n%s", err, out.String())
+			t.Fatalf("子进程在加锁点前就退出了（err=%v）\n%s", err, out.String())
 		case <-time.After(25 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			lock.release()
 			_ = cmd.Process.Kill()
+			// 等子进程真正结束再读它的输出，否则 os/exec 的拷贝 goroutine
+			// 还在写 strings.Builder，-race 会在失败路径上再报一个竞态。
+			if werr := <-wait; werr != nil {
+				t.Logf("子进程退出码非 0（已被 Kill，属正常）: %v", werr)
+			}
 			t.Fatalf("子进程 30 秒内没到加锁点\n%s", out.String())
 		}
 	}
@@ -107,6 +112,7 @@ func TestLockExcludesOtherProcess(t *testing.T) {
 		t.Fatalf("锁还拿着，子进程就退出了（err=%v）\n%s", err, out.String())
 	case <-time.After(500 * time.Millisecond):
 	}
+	// 走到这里说明子进程确实阻塞在锁上：它没有退出。
 
 	lock.release()
 	select {
@@ -116,6 +122,9 @@ func TestLockExcludesOtherProcess(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		_ = cmd.Process.Kill()
+		if werr := <-wait; werr != nil {
+			t.Logf("子进程退出码非 0（已被 Kill，属正常）: %v", werr)
+		}
 		t.Fatalf("释放后子进程 20 秒内没拿到锁\n%s", out.String())
 	}
 }
