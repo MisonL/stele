@@ -72,9 +72,9 @@ func IsWindowsDeviceName(name string) bool {
 	return windowsDeviceNames[strings.ToLower(base)]
 }
 
-// hasControlChar 判断名字里有没有控制字符（C0/C1 与 DEL）。
+// HasControlChar 判断名字里有没有控制字符（C0/C1 与 DEL）。
 // 这类字符进终端会移动光标、改颜色、清屏——手写 .md 是受支持的输入，不能当攻击面。
-func hasControlChar(name string) bool {
+func HasControlChar(name string) bool {
 	for _, r := range name {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			return true
@@ -107,7 +107,7 @@ func ValidateFileName(name string) error {
 		return fmt.Errorf("%w: 文件名首尾不能有空白", ErrInvalidName)
 	case strings.ContainsAny(name, "\n\r\t"):
 		return fmt.Errorf("%w: 文件名不能包含换行或制表符", ErrInvalidName)
-	case hasControlChar(name):
+	case HasControlChar(name):
 		return fmt.Errorf("%w: 文件名不能包含控制字符", ErrInvalidName)
 	case IsWindowsDeviceName(name):
 		return fmt.Errorf("%w: %s 是 Windows 保留设备名", ErrInvalidName, name)
