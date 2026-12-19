@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Fixed
+- `stele rules install` 在主档目录不存在时报一句裸的 OS 错误
+  （「写主档失败: 写入主档失败: open …: no such file or directory」）：前缀套了两层，
+  也没说清是**目录**不存在。而 `stele rules install` 是 README 快速开始里的独立一条
+  命令，不该要求用户先手工建 `~/.agents/`。现在会创建主档所在目录（dry-run 则说清
+  「将创建目录 X」而不写盘），错误前缀也只剩一层。
+- `stele rules install --dry-run` 不校验可写性：对不可写的目标报「将插入规则段」并
+  exit 0，真跑却失败。现在目录不可写时 dry-run 与真跑都会早说清楚（并说明 chmod u+w）。
+
 - `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
   显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
 - 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005

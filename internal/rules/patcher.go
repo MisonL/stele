@@ -138,7 +138,9 @@ type Result struct {
 	Changed bool   `json:"changed"`
 	Backup  string `json:"backup,omitempty"`
 	Offset  int    `json:"offset"`
-	Message string `json:"message"`
+	// CreatedDir 是这次新建的主档目录（之前不存在时创建）。
+	CreatedDir string `json:"created_dir,omitempty"`
+	Message    string `json:"message"`
 }
 
 // Patch 计算主档的新内容。remove=true 表示移除规则段。
@@ -345,6 +347,29 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 			res.Message = "已按安装前备份逐字节还原主档"
 		}
 	}
+	// 主档所在目录：不在就不在（报出来并建掉）——「stele rules install」是
+	// 独立一条命令，README 的快速开始里就是这么用的，不能要求用户先手工建目录。
+	dir := filepath.Dir(target)
+	if fi, dirErr := os.Stat(dir); dirErr != nil {
+		if !os.IsNotExist(dirErr) {
+			return res, fmt.Errorf("检查主档目录 %s 失败: %w", dir, dirErr)
+		}
+		if dryRun {
+			res.Message = fmt.Sprintf("[dry-run] 将创建目录 %s 并把规则段插入 %s", dir, target)
+			return res, nil
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return res, fmt.Errorf("创建主档目录 %s 失败: %w", dir, err)
+		}
+		res.CreatedDir = dir
+	} else if !fi.IsDir() {
+		return res, fmt.Errorf("主档目录 %s 不是目录", dir)
+	} else if fi.Mode().Perm()&0o200 == 0 {
+		// 目录不可写时 rename 一定失败——早说清楚，别等真跑时给一句裸的
+		// "permission denied"（dry-run 更要提前说）。
+		return res, fmt.Errorf("主档目录 %s 不可写（%04o），拒绝改写；先 chmod u+w", dir, fi.Mode().Perm())
+	}
+
 	if dryRun {
 		verb := map[Action]string{ActionInserted: "插入规则段到", ActionReplaced: "替换规则段于", ActionRemoved: "移除规则段于"}[action]
 		res.Message = "[dry-run] 将" + verb + " " + target

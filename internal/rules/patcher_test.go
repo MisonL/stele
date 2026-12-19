@@ -778,3 +778,74 @@ func TestPatchMixedDocumentKeepsInvariants(t *testing.T) {
 		}
 	}
 }
+
+// 主档所在目录不存在时要建出来（README 快速开始里 stele rules install 是独立
+// 一条命令，不能要求用户先手工 mkdir）；dry-run 则说清「将创建目录」而不写盘。
+func TestApplyCreatesMissingParentDir(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "sub", "deeper", "AGENTS.md")
+	if _, err := Apply(target, DefaultBlock(), false, false); err != nil {
+		t.Fatalf("父目录不存在时应创建并安装: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("主档应已生成: %v", err)
+	}
+	// dry-run：不写盘，但要说清会创建目录。
+	target2 := filepath.Join(dir, "a", "b", "AGENTS.md")
+	res, err := Apply(target2, DefaultBlock(), false, true)
+	if err != nil {
+		t.Fatalf("dry-run 不应失败: %v", err)
+	}
+	if !strings.Contains(res.Message, "将创建目录") {
+		t.Fatalf("dry-run 应说明会创建目录: %q", res.Message)
+	}
+	if _, err := os.Stat(target2); err == nil {
+		t.Fatal("dry-run 不该写出主档")
+	}
+	if _, err := os.Stat(filepath.Dir(target2)); err == nil {
+		t.Fatal("dry-run 不该创建目录")
+	}
+}
+
+// 目录不可写时：真跑与 dry-run 都要早说清楚，且错误只有一个前缀
+// （此前是「写主档失败: 写入主档失败: open …」）。
+func TestApplyRejectsUnwritableParentDir(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(ro, "AGENTS.md")
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+
+	for _, dry := range []bool{false, true} {
+		_, err := Apply(target, DefaultBlock(), false, dry)
+		if err == nil {
+			t.Fatalf("目录不可写时 dry=%v 应报错", dry)
+		}
+		if !strings.Contains(err.Error(), "不可写") {
+			t.Fatalf("错误应说清目录不可写（dry=%v）: %v", dry, err)
+		}
+		if strings.Contains(err.Error(), "写主档失败: 写入主档失败") {
+			t.Fatalf("错误不该套两层前缀: %v", err)
+		}
+	}
+}
+
+// 错误前缀只能有一层：writePreserving 不加前缀，由调用方按用途包
+// （写主档 / 写备份）。此前两层叠起来是「写主档失败: 写入主档失败: …」。
+func TestWritePreservingDoesNotWrap(t *testing.T) {
+	err := writePreserving(filepath.Join(t.TempDir(), "nope", "AGENTS.md"), []byte("x"), 0o600)
+	if err == nil {
+		t.Fatal("写到不存在的目录应报错")
+	}
+	if strings.Contains(err.Error(), "写入主档失败") {
+		t.Fatalf("writePreserving 不该自己加前缀（调用方会包）: %v", err)
+	}
+}

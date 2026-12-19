@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"fmt"
 	"os"
 
 	"stele/internal/atomicfile"
@@ -14,8 +13,10 @@ import (
 //
 // 主档所在目录通常不是 stele 管的，所以不能用 store 里那套 0700/0600 约定。
 func writePreserving(path string, data []byte, mode os.FileMode) error {
+	// 这里不再包一层「写入主档失败」：调用方按用途分别包（写主档 / 写备份），
+	// 两层叠起来会变成「写主档失败: 写入主档失败: open …」。
 	if err := atomicfile.Write(path, data, mode, ".stele-agents-*"); err != nil {
-		return fmt.Errorf("写入主档失败: %w", err)
+		return err
 	}
 	return nil
 }
