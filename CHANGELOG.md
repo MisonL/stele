@@ -31,11 +31,12 @@
   现在换行风格按写入点外侧的终止符决定（CRLF/LF），裁剪按选定的终止符成对进行。
   新增五条回归测试（脏主档修复、混排主档、裸 CR 幂等、裸 CR 保留、CRLF 替换路径），
   在旧实现上全部变红；`FuzzPatchIdempotent` 补裸 CR 种子。
-- Windows 上的原子替换在目标被别的进程短暂占用时直接失败（`Access is denied`）：
-  Go 的 `os.Rename` 用 `MoveFileEx` 但没有 `FILE_SHARE_DELETE`，而读路径不取目录锁，
+- Windows 上的原子替换在目标被别的进程占用时直接失败（`Access is denied`）：
+  `MoveFileEx` 打开目标时需要 `FILE_SHARE_DELETE`，而读路径不取目录锁，
   杀软/索引器/同时跑的 `stele ls` 都可能握住句柄。`atomicfile.Replace` 现在对
-  `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` 做 20ms→640ms 退避重试，
-  持续占用仍报错。`rm` 的改名走同一条路。
+  `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` 做 20/40/80/160/320ms
+  的退避重试（最多 6 次尝试、约 620ms），持续占用仍报错。目标带只读属性时
+  必然失败，不做无谓重试，直接说明「带只读属性」。`rm` 的改名走同一条路。
 - Windows 进程内锁的 key 用原始路径字符串：同一个目录写成相对/绝对或大小写不同
   时会拿到两把 `sync.Mutex`，而 `LockFileEx` 对同进程重复锁同一区间直接返回成功，
   进程内互斥会静默失效。现在 key 归一化（绝对路径 + 解软链 + 折叠大小写）。

@@ -164,8 +164,11 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
   单元测试（`go test ./...`）；lint 也在 linux 上以 `GOOS=windows` 跑一遍，否则
   windows 专属文件不参与分析。
 - Windows 上的原子替换（`internal/atomicfile`）：`MoveFileEx` 在目标被别的进程
-  短暂占用时会失败，`Replace` 对 `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`
-  做 20ms→640ms 的退避重试；持续占用仍然报错，不静默吞掉。
+  占用时会失败（目标需要以 `FILE_SHARE_DELETE` 打开），`Replace` 对
+  `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` 做 20/40/80/160/320ms 的退避重试
+  （最多 6 次尝试、约 620ms）；持续占用仍然报错，不静默吞掉。目标带只读属性时
+  必然失败，直接给出「带只读属性」的原因，不做无谓重试。已知差异：unix 上覆盖
+  只读文件（目录可写）是成功的，Windows 上不行。
 - 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，不映射到
   Windows ACL——测试里这些断言按平台跳过；软链需要开发者模式或管理员，没有时
   `stele skill install` 退化为复制并说明。

@@ -21,6 +21,9 @@ const (
 // trashPrefix 是改名过程中旧文件的临时前缀（List 会跳过点文件）。
 const trashPrefix = ".stele-trash-"
 
+// tmpPrefix 是原子写过程中临时文件的前缀：进程在 rename 之前被强杀会留下它。
+const tmpPrefix = ".stele-tmp-"
+
 type doctorIssue struct {
 	Scope    string `json:"scope"`
 	File     string `json:"file"`
@@ -127,6 +130,10 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			}
 			if strings.HasPrefix(de.Name(), trashPrefix) {
 				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删")
+				continue
+			}
+			if strings.HasPrefix(de.Name(), tmpPrefix) {
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {

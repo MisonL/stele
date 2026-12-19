@@ -134,3 +134,27 @@ func TestDoctorNeverEchoesSecretInAnyDetail(t *testing.T) {
 		t.Fatalf("应说明为何不展示降级值:\n%s", out)
 	}
 }
+
+// 原子写被强杀时留下的临时文件要能被报出来（否则所有用户可见路径都看不见它）。
+func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
+	home, _ := setup(t)
+	writeGlobalFile(t, home, "正常.md", "---\ntitle: 正常\nwhen: 触发\n---\n\n正文\n")
+	dir := filepath.Join(home, "global")
+	if err := os.WriteFile(filepath.Join(dir, ".stele-tmp-123456"), []byte("半截内容"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-999"), []byte("旧内容"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("发现问题时应 exit 1，实际 %d", code)
+	}
+	if !strings.Contains(out, ".stele-tmp-123456: 原子写中断留下的临时文件") {
+		t.Fatalf("应报告原子写残留:\n%s", out)
+	}
+	if !strings.Contains(out, ".stele-trash-999: 改名中断留下的残留文件") {
+		t.Fatalf("应报告改名残留:\n%s", out)
+	}
+}

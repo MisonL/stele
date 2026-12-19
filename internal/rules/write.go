@@ -15,7 +15,7 @@ import (
 // 主档所在目录通常不是 stele 管的，所以不能用 store 里那套 0700/0600 约定。
 func writePreserving(path string, data []byte, mode os.FileMode) error {
 	if err := atomicfile.Write(path, data, mode, ".stele-agents-*"); err != nil {
-		return fmt.Errorf("替换主档失败: %w", err)
+		return fmt.Errorf("写入主档失败: %w", err)
 	}
 	return nil
 }
