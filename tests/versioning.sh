@@ -185,6 +185,10 @@ out=$(./scripts/release-notes.sh '.*' 2>&1); rc=$?
 assert_contains "$out" "三段式" "错误信息要说清版本号格式"
 out=$(./scripts/release-notes.sh 0.5 2>&1); rc=$?
 [ $rc -ne 0 ] || die "两段式版本号应被拒绝"
+# 四段式：只有逐段数字检查挡不住（前三段都是数字），必须靠「正好三段」那一条。
+out=$(./scripts/release-notes.sh 0.5.2.1 2>&1); rc=$?
+[ $rc -ne 0 ] || die "四段式版本号应被拒绝"
+assert_contains "$out" "三段式" "四段式的报错应说清版本号格式（而不是找不到段）"
 set -e
 ok "release-notes：拒绝非三段式版本号"
 
@@ -195,10 +199,21 @@ notes_file=$(./scripts/release-notes.sh "v$new1" --file "$WORK/release-notes.md"
 assert_contains "$(cat "$WORK/release-notes.md")" "测试条目：完整发布路径" "--file 的内容应与 CHANGELOG 同源"
 ok "release-notes：--file 写文件并打印路径"
 
-# 临时文件不能是可预测的固定名（可被同机其他用户预置软链）。
+# 临时文件必须建在 TMPDIR 里（mktemp 的行为）——固定名 /tmp/stele-release-notes.$$
+# 不认 TMPDIR：TMPDIR 不可写时它照样能写 /tmp，这里就要它失败。
+ro_tmp="$WORK/readonly-tmp"
+mkdir -p "$ro_tmp"
+chmod 500 "$ro_tmp"
+set +e
+out=$(TMPDIR="$ro_tmp" ./scripts/release-notes.sh 0.5.2 2>&1); rc=$?
+set -e
+chmod 700 "$ro_tmp" 2>/dev/null || true
+[ $rc -ne 0 ] || die "TMPDIR 不可写时 release-notes.sh 应失败（说明没用到 mktemp）"
+assert_contains "$out" "临时文件" "失败原因要说清是临时文件"
+# 另外保留一条静态检查：脚本里不该再出现可预测的固定名。
 if grep -q 'stele-release-notes\.\$\$' scripts/release-notes.sh; then
   die "release-notes.sh 还在用可预测的临时文件名"
 fi
-ok "release-notes：临时文件用 mktemp"
+ok "release-notes：临时文件用 mktemp（行为断言）"
 
 printf '\n版本体系端到端全部通过\n'

@@ -14,7 +14,7 @@
 
 ```sh
 make all          # 格式、vet、单测、竞态、覆盖率、lint、构建
-make verify       # 八步仓库验收
+make verify       # 九步仓库验收
 make acceptance   # 隔离安装验收（假 HOME，不碰真实家目录）
 make docker       # Linux 容器里的专项检查（大小写碰撞、并行写、权限）
 make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
