@@ -96,7 +96,8 @@ func (c *ctx) runDoctor(argv []string) int {
 		return 0
 	}
 	for _, item := range issues {
-		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
+		// 整行转义：文件名、标题都来自用户写的内容，可能带 ANSI 序列。
+		fmt.Fprintln(c.out, displayName(fmt.Sprintf("%s/%s: %s", item.Scope, item.File, item.Detail)))
 	}
 	if len(issues) == 0 {
 		fmt.Fprintln(c.out, "记忆目录健康")

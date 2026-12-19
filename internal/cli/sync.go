@@ -65,8 +65,12 @@ func (c *ctx) runSync(argv []string) int {
 	}
 
 	res := syncResult{Dir: dir, Files: len(files), DryRun: dry}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return c.fail("创建全局目录失败: %v", err)
+	if !dry {
+		// dry-run 不写盘：一个「只是看看」的命令不该在用户家目录里建出
+		// ~/.stele/global（连目录都不该有）。
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return c.fail("创建全局目录失败: %v", err)
+		}
 	}
 
 	// 2. 没仓库就初始化，并忽略锁文件与临时文件。

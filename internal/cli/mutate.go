@@ -109,7 +109,9 @@ func (c *ctx) noteCrossScopeTwin(just *store.Scope, file string) {
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(c.out, "注意: %s 里已有同名条目（etag %s）；以后 stele cat %s 会报歧义，\n"+
+		// 提醒走 stderr：stdout 是命令的正经输出（脚本会拿它做解析），
+		// 提醒不该混进去。
+		fmt.Fprintf(c.errw, "注意: %s 里已有同名条目（etag %s）；以后 stele cat %s 会报歧义，\n"+
 			"      请写 stele cat %s/%s 或先删掉其中一条。\n",
 			sc.Kind, entry.ETag, idOf(file), just.Kind, idOf(file))
 	}

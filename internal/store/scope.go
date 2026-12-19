@@ -168,12 +168,30 @@ func (sc *Scope) readEntry(file string) (*Entry, error) {
 // 错误而不是「不存在」。
 func ValidateReadName(name string) error { return validateReadName(name) }
 
+// hasControlChar 判断名字里有没有控制字符（C0/C1 与 DEL）。
+func hasControlChar(name string) bool {
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return true
+		}
+	}
+	return false
+}
+
 // validateReadName 只要求「单段 + .md 后缀」。手写文件的名字可能不合 slug 规范，
 // 但它们也是记忆，读得出来比读不出来重要；不规范由 doctor 报告。
 func validateReadName(name string) error {
 	switch {
 	case name == "":
 		return fmt.Errorf("%w: 文件名为空", guard.ErrInvalidName)
+	case strings.HasPrefix(name, "."):
+		// 点开头的是 stele 自己的中间态（.stele-trash-*、.stele-tmp-*）与隐藏文件：
+		// ls 看不见它们，却能被 cat 读到、还能被 edit——读路径不能比写路径松。
+		return fmt.Errorf("%w: 文件名不能以 . 开头", guard.ErrInvalidName)
+	case hasControlChar(name):
+		return fmt.Errorf("%w: 文件名不能包含控制字符", guard.ErrInvalidName)
+	case guard.IsWindowsDeviceName(name):
+		return fmt.Errorf("%w: %s 是 Windows 保留设备名", guard.ErrInvalidName, name)
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
 	case name == "." || name == "..":

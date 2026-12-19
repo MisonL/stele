@@ -108,7 +108,7 @@ func (c *ctx) runCat(argv []string) int {
 			fmt.Fprint(c.out, "\n---\n")
 		}
 		doc := hit.entry.Doc
-		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Title, hit.scope.Kind, hit.entry.ID())
+		fmt.Fprintf(c.out, "# %s (%s/%s)\n", displayName(doc.Title), hit.scope.Kind, displayName(hit.entry.ID()))
 		fmt.Fprintf(c.out, "etag: %s | age: %s\n", hit.entry.ETag, ageOf(hit.entry.MTime))
 		if doc.When != "" {
 			fmt.Fprintf(c.out, "when: %s\n", doc.When)

@@ -431,12 +431,16 @@ func TestSameContentSameETagBlocked(t *testing.T) {
 func TestAddTwinNotice(t *testing.T) {
 	setupRepo(t)
 	_, _, _ = runCLI(t, "", "add", "--title", "审批人", "--when", "项目场景", "项目内容")
-	code, out, _ := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容")
+	code, out, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容")
 	if code != 0 {
 		t.Fatal("add 本身应成功")
 	}
-	if !strings.Contains(out, "注意: project 里已有同名条目") {
-		t.Fatalf("缺提示:\n%s", out)
+	// 提醒走 stderr：stdout 是正经输出，脚本会拿它做解析。
+	if !strings.Contains(errOut, "注意: project 里已有同名条目") {
+		t.Fatalf("缺提示:\n%s", errOut)
+	}
+	if strings.Contains(out, "注意:") {
+		t.Fatalf("提醒不该混进 stdout:\n%s", out)
 	}
 }
 
@@ -678,5 +682,67 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "用法:") {
 			t.Fatalf("%v 应正常打印帮助: code=%d\n%s", args, code, out)
 		}
+	}
+}
+
+// 读路径不能比写路径松：点开头的是 stele 自己的中间态，ls 看不见却能被 cat 读到；
+// 控制字符与 Windows 保留设备名也要挡住。
+func TestReadPathRejectsHiddenAndUnsafeNames(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 造三个「ls 看不见 / 读得到」或「不该能读」的文件。
+	hidden := filepath.Join(gdir, ".stele-trash-abc.md")
+	ctrl := filepath.Join(gdir, "带\x1b[31m控制符.md")
+	device := filepath.Join(gdir, "NUL.md")
+	for _, p := range []string{hidden, ctrl, device} {
+		if err := os.WriteFile(p, []byte("---\ntitle: x\nwhen: y\n---\n\n正文\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{".stele-trash-abc.md", "带\x1b[31m控制符.md", "NUL.md"} {
+		code, _, errOut := runCLI(t, "", "cat", id)
+		if code != 2 {
+			t.Fatalf("cat %q 应 exit 2（ID 不合法），实际 %d", id, code)
+		}
+		if !strings.Contains(errOut, "ID 不合法") {
+			t.Fatalf("错误信息应说 ID 不合法:\n%s", errOut)
+		}
+	}
+}
+
+// ls 的文本输出不能把文件名里的控制字符原样打到终端。
+func TestLsEscapesControlCharsInNames(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "带\x1b[31m控制符.md"
+	if err := os.WriteFile(filepath.Join(gdir, name), []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "", "ls", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("ls 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("输出里不该有裸 ESC 序列:\n%q", out)
+	}
+	if !strings.Contains(out, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\n%q", out)
+	}
+}
+
+// sync --dry-run 是「只是看看」：不该在用户家目录里建出 ~/.stele/global。
+func TestSyncDryRunDoesNotCreateGlobalDir(t *testing.T) {
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "sync", "--dry-run"); code != 0 {
+		t.Fatalf("sync --dry-run 应成功: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "global")); err == nil {
+		t.Fatal("dry-run 不该创建全局目录")
 	}
 }
