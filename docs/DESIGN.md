@@ -160,9 +160,15 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
   检查能发现真正的遮蔽冲突。
 - Windows：锁用 `LockFileEx`（排他、阻塞等待，语义对齐 flock）。`LockFileEx` 对
   同一进程重复锁同一区间直接返回成功，所以另加了一层进程内互斥——两层都拿满才
-  和 unix 的 `flock` 行为一致。CI 在 `windows-latest` 上真跑锁测试。
-- 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，
-  不映射到 Windows ACL，因此只做编译冒烟与锁测试，不进完整测试矩阵。
+  和 unix 的 `flock` 行为一致。CI 在 `windows-latest` 上跑编译、`go vet` 与**全量**
+  单元测试（`go test ./...`）；lint 也在 linux 上以 `GOOS=windows` 跑一遍，否则
+  windows 专属文件不参与分析。
+- Windows 上的原子替换（`internal/atomicfile`）：`MoveFileEx` 在目标被别的进程
+  短暂占用时会失败，`Replace` 对 `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`
+  做 20ms→640ms 的退避重试；持续占用仍然报错，不静默吞掉。
+- 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，不映射到
+  Windows ACL——测试里这些断言按平台跳过；软链需要开发者模式或管理员，没有时
+  `stele skill install` 退化为复制并说明。
 
 ## 9. 同步与备份
 

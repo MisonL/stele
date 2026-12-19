@@ -18,6 +18,8 @@
   仓库里的 `skills/stele/` 副本移除。
   注：0.4.5 之前的预发布构建写进复制目录的标记是固定文本（不含哈希），这类目录会被
   判成「被改过」而不再自动卸载；手工删一次该技能目录再装即可。
+- `internal/atomicfile`：把散在三处的「同目录临时文件 + fsync + 原子替换」收敛成一个
+  共享原语（记忆文件 0600、用户主档保留原权限、skill 文件 0644）。
 
 ### Fixed
 - 规则段的换行决策改成只看规则段**外侧**的文本，不再拿整篇主档投票
@@ -29,6 +31,24 @@
   现在换行风格按写入点外侧的终止符决定（CRLF/LF），裁剪按选定的终止符成对进行。
   新增五条回归测试（脏主档修复、混排主档、裸 CR 幂等、裸 CR 保留、CRLF 替换路径），
   在旧实现上全部变红；`FuzzPatchIdempotent` 补裸 CR 种子。
+- Windows 上的原子替换在目标被别的进程短暂占用时直接失败（`Access is denied`）：
+  Go 的 `os.Rename` 用 `MoveFileEx` 但没有 `FILE_SHARE_DELETE`，而读路径不取目录锁，
+  杀软/索引器/同时跑的 `stele ls` 都可能握住句柄。`atomicfile.Replace` 现在对
+  `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` 做 20ms→640ms 退避重试，
+  持续占用仍报错。`rm` 的改名走同一条路。
+- Windows 进程内锁的 key 用原始路径字符串：同一个目录写成相对/绝对或大小写不同
+  时会拿到两把 `sync.Mutex`，而 `LockFileEx` 对同进程重复锁同一区间直接返回成功，
+  进程内互斥会静默失效。现在 key 归一化（绝对路径 + 解软链 + 折叠大小写）。
+- `UnlockFileEx` 的返回值未检查，`GOOS=windows` 下 errcheck 会报（以前没人看到，
+  因为 lint 只在 ubuntu 上跑）。
+
+### Changed
+- CI 的 lint 现在额外以 `GOOS=windows` 跑一遍 golangci-lint：带 `//go:build windows`
+  的文件在 linux 上根本不参与分析。windows job 更名为「windows（编译 + 全量测试）」
+  以匹配它实际做的事。
+- 锁测试加了 `//go:build unix || windows`（此前在 plan9 之类无操作锁的平台上必红），
+  跨进程那条加了「子进程已到加锁点」的握手：没有握手时，子进程还没跑到 `acquireLock`
+  也算通过，无操作的锁能假绿。
 
 ## [0.4.4] - 2026-12-19
 

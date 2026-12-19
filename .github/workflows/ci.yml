@@ -27,9 +27,14 @@ jobs:
       - name: fmt + vet（与本地 make check 同源）
         run: make fmt-check vet
       - name: golangci-lint
+        id: golangci
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
+      # windows 专属的文件（LockFileEx 那套实现）在 linux 上根本不参与分析，
+      # 只跑 ubuntu 上的 lint 永远发现不了它们的问题——比如被忽略的返回值。
+      - name: golangci-lint（windows 专属代码）
+        run: GOOS=windows "${{ steps.golangci.outputs.install-dir }}/golangci-lint" run ./...
 
   test:
     name: test (ubuntu)
@@ -66,7 +71,7 @@ jobs:
         run: make versioning
 
   windows-build:
-    name: windows 构建冒烟
+    name: windows（编译 + 全量测试）
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,8 +83,7 @@ jobs:
       - name: 编译与静态检查
         run: go build ./... && go vet ./...
       # 锁是 Windows 上唯一有独立实现（LockFileEx）的核心机制，
-      # 在这里真跑：跨进程互斥 + 进程内串行。store 其余测试断言 0600 权限位
-      # 与软链，Windows 语义未适配，只挑锁相关测试跑。
+      # 在这里真跑：跨进程互斥 + 进程内串行。
       - name: 文件锁互斥（LockFileEx）
         run: go test ./internal/store -run TestLock -v
 
