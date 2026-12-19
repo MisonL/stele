@@ -39,12 +39,72 @@ func DefaultBlock() string {
 	return normalizeEOL(defaultBlock, "\n")
 }
 
-// dominantEOL 返回文本的主流行终止符：出现过 CRLF 就按 CRLF，否则 LF。
-func dominantEOL(text string) string {
-	if strings.Contains(text, "\r\n") {
+// eolAt 判断写入点外侧文本的行终止符：先看 head 结尾，再看 tail 开头，
+// 都没有就按 LF。只认 CRLF 与 LF（内容里的裸 CR 不算终止符）。
+//
+// 只在规则段**之外**的文本上看，这是关键：规则段是我们自己写的，拿它来投票
+// 会把「旧版写脏的文件」（LF 主档 + CRLF 段）永远判成 CRLF、修不好；也会让
+// 裸 CR 文档在第二次安装时被自己上次写的分隔符翻转成 CRLF，破坏幂等。
+func eolAt(head, tail string) string {
+	switch {
+	case strings.HasSuffix(head, "\r\n"):
 		return "\r\n"
+	case strings.HasSuffix(head, "\n"):
+		return "\n"
+	case strings.HasPrefix(tail, "\r\n"):
+		return "\r\n"
+	case strings.HasPrefix(tail, "\n"):
+		return "\n"
 	}
+	// 接缝处没有终止符（head 以内容结尾且 tail 为空，或接缝两侧是内容）：
+	// 往外找最近的终止符，仍然只看规则段之外的文本。
+	// 不这么做的话，CRLF 主档会拿到 LF 段——尤其是「卸载再装」这条日常路径：
+	// 卸载会吃掉尾部的分隔空行，下一次安装的接缝就没终止符了。
+	if i := strings.LastIndexByte(head, '\n'); i >= 0 {
+		if i > 0 && head[i-1] == '\r' {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	if j := strings.IndexByte(tail, '\n'); j >= 0 {
+		if j > 0 && tail[j-1] == '\r' {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	// 整篇都没有终止符（或文件里只有规则段）：按 LF 写，之后的安装会稳定在 LF。
 	return "\n"
+}
+
+// trimSuffixEOL 按选定的 eol 裁掉结尾的行终止符，不碰内容里的裸 CR。
+//
+// 只裁当前 eol：CRLF 主档裁成对的 "\r\n"（留一个裸 "\r" 会被当成内容丢掉），
+// LF 主档裁 "\n"（裸 "\r" 是用户内容，不能连带删掉）。
+func trimSuffixEOL(s, eol string) string {
+	for {
+		switch {
+		case eol == "\r\n" && strings.HasSuffix(s, "\r\n"):
+			s = s[:len(s)-2]
+		case eol != "\r\n" && strings.HasSuffix(s, "\n"):
+			s = s[:len(s)-1]
+		default:
+			return s
+		}
+	}
+}
+
+// trimPrefixEOL 是 trimSuffixEOL 的镜像。
+func trimPrefixEOL(s, eol string) string {
+	for {
+		switch {
+		case eol == "\r\n" && strings.HasPrefix(s, "\r\n"):
+			s = s[2:]
+		case eol != "\r\n" && strings.HasPrefix(s, "\n"):
+			s = s[1:]
+		default:
+			return s
+		}
+	}
 }
 
 // normalizeEOL 把 CRLF / 裸 CR 统一成 LF、去掉尾部换行，再转换成目标 eol。
@@ -85,10 +145,6 @@ type Result struct {
 //
 // 纯函数，不碰磁盘——这样往返性和边界情况都能直接测。文件级操作见 Apply。
 func Patch(text, block string, remove bool) (out string, action Action, changed bool, err error) {
-	// 规则段跟主档的换行风格走：CRLF 主档插进去还是 CRLF，LF 主档还是 LF。
-	// 混排会让「再装一次」被判成有改动，也会让卸载后的还原对不上字节。
-	eol := dominantEOL(text)
-	block = normalizeEOL(block, eol)
 	if !remove && (!strings.Contains(block, StartMarker) || !strings.Contains(block, EndMarker)) {
 		return "", "", false, fmt.Errorf("%w: %s / %s", ErrBadBlock, StartMarker, EndMarker)
 	}
@@ -109,12 +165,15 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 		if strings.Index(text, EndMarker) < strings.Index(text, StartMarker) {
 			return "", "", false, fmt.Errorf("主档里的规则段标记顺序颠倒（end 在 start 之前），请手工检查后重试")
 		}
+		// 换行风格只看规则段外侧的文本，再据此重写块与分隔空行。
+		eol := eolAt(head, tail)
+		block = normalizeEOL(block, eol)
 		if remove {
 			// 分隔空行只在两侧都有内容时才补：
 			// 规则段在文件末尾时，尾段为空就不该凭空多出换行——
 			// fuzz 用循环不变量（remove→insert→remove == remove）抓到的就是这个。
-			headTrimmed := strings.TrimRight(head, "\r\n")
-			tailTrimmed := strings.TrimLeft(tail, "\r\n")
+			headTrimmed := trimSuffixEOL(head, eol)
+			tailTrimmed := trimPrefixEOL(tail, eol)
 			var newText string
 			switch {
 			case strings.TrimSpace(headTrimmed) != "" && strings.TrimSpace(tailTrimmed) != "":
@@ -160,6 +219,8 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 		//（fuzz 语料抓到过：join(lines[:i]) 丢掉行分隔符）。
 		offset := findInsertOffset(text)
 		head, tail := text[:offset], text[offset:]
+		eol := eolAt(head, tail)
+		block = normalizeEOL(block, eol)
 
 		var sep1 string
 		switch {

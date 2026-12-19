@@ -43,6 +43,9 @@ func FuzzPatchRoundTrip(f *testing.F) {
 func FuzzPatchIdempotent(f *testing.F) {
 	f.Add(sampleDoc)
 	f.Add("## 标题\n")
+	// 裸 CR 文档：曾因「整篇文本投票」在第二次安装时被自己的分隔符翻转成 CRLF。
+	f.Add("a\r")
+	f.Add("line1\rline2\r")
 	f.Fuzz(func(t *testing.T, doc string) {
 		if strings.Contains(doc, StartMarker) || strings.Contains(doc, EndMarker) {
 			return
