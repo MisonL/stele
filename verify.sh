@@ -86,12 +86,19 @@ etag=$("$STELE" cat "$file" --json | python3 -c 'import json,sys;print(json.load
 printf '  无 etag 与错 etag 均被拒，正确 etag 通过\n'
 
 say "密钥拦截与删除"
-if "$STELE" add --title "测试凭证" "token: ghp_0123456789abcdefghijklmnopqrstuvwx" > /dev/null 2>&1; then
-  die "GitHub token 没有被拦截"
-fi
-if "$STELE" rm "$file" > /dev/null 2>&1; then
-  die "没有 etag 的删除被允许了"
-fi
+# 必须带 --no-when（否则先被用法错误拦下 exit 2，根本走不到内容扫描，
+# 这一格在验收里等于空的），并断言错误里说的是「密钥」而不是用法问题。
+secret_out=$("$STELE" add --title "测试凭证" --no-when "token: ghp_0123456789abcdefghijklmnopqrstuvwx" 2>&1) \
+  && die "GitHub token 没有被拦截"
+case "$secret_out" in
+  *密钥*) : ;;
+  *) die "密钥拦截的错误信息应说明是密钥问题：$secret_out" ;;
+esac
+rm_out=$("$STELE" rm "$file" 2>&1) && die "没有 etag 的删除被允许了"
+case "$rm_out" in
+  *etag*|*ETag*) : ;;
+  *) die "缺 etag 的删除应说明缺 etag：$rm_out" ;;
+esac
 "$STELE" rm "$file" --etag "$etag" > /dev/null || die "正确 etag 的删除失败"
 "$STELE" ls | grep -q "发版审批人" && die "删除后列表里还有条目"
 printf '  密钥被拦、删除需要 etag\n'

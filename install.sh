@@ -34,6 +34,20 @@ export STELE_SKILL_DIR="$SKILL_DIR"
 export STELE_CLAUDE_SKILLS="$CLAUDE_SKILLS"
 export STELE_CODEX_SKILLS="$CODEX_SKILLS"
 
+# 落点开关必须是绝对路径：相对路径会按调用者当前目录解释，规则段就可能被写进
+# 正在克隆的仓库里。（Windows 下 sh 也可能是 C:/... 形式，一并放过。）
+is_abs() { case "$1" in /*|[A-Za-z]:[/\\]*) return 0 ;; *) return 1 ;; esac; }
+check_abs() {
+  is_abs "$2" || {
+    printf 'install.sh: %s 必须是绝对路径（当前是 %s）\n' "$1" "$2" >&2
+    exit 2
+  }
+}
+check_abs AGENTS_HOME "$AGENTS_HOME"
+check_abs STELE_BIN_DIR "$BIN_DIR"
+check_abs CLAUDE_SKILLS "$CLAUDE_SKILLS"
+check_abs CODEX_SKILLS "$CODEX_SKILLS"
+
 say() { printf '%s\n' "$*"; }
 run() {
   if [ "$DRY" -eq 1 ]; then say "  [dry-run] $*"; else "$@"; fi
@@ -54,13 +68,26 @@ rules_target() {
   return 1
 }
 
-# 卸载时挑一个**真的支持 skill 子命令**的二进制：仓库里可能留着旧构建，
-# 机器上装的也可能太老。按候选逐个探测（skill status 只读；不支持时 exit 2）。
-uninstall_target() {
-  for cand in "$HERE/stele" "$BIN_DIR/stele"; do
-    if [ -x "$cand" ] && "$cand" skill status > /dev/null 2>&1; then
-      echo "$cand"
-      return 0
+# 卸载时挑一个**真的支持某个子命令**的二进制：仓库里可能留着旧构建，机器上装的
+# 也可能太老。按候选逐个探测（status 都只读；不认识该子命令的老版本会 exit 2）。
+# probe_target <子命令> <候选...>：按给定顺序挑一个真支持该子命令的二进制。
+# 退出码 2 才是「不认识这个子命令」；0/1 都算支持（1 可能是 HOME 未设置之类的
+# 运行错误，那要让真正的卸载命令报出真原因，而不是误报「找不到」）。
+# POSIX sh 没有 local，_probe_* 会留在脚本作用域——这里只用一次。
+probe_target() {
+  _probe_sub=$1
+  shift
+  for _probe_cand in "$@"; do
+    if [ -x "$_probe_cand" ]; then
+      # 必须用 || 接住返回码：单独成行的命令在 set -e 下返回非 0 就直接终止
+      # 子 shell，dash 里 case $? 与下一轮候选都跑不到（实测 Linux 上回退失效、
+      # macOS bash 正常）。
+      _probe_rc=0
+      "$_probe_cand" "$_probe_sub" status >/dev/null 2>&1 || _probe_rc=$?
+      case "$_probe_rc" in
+        2) : ;;
+        *) echo "$_probe_cand"; return 0 ;;
+      esac
     fi
   done
   return 1
@@ -70,13 +97,16 @@ if [ "$DRY" -eq 1 ]; then say "stele 安装（dry-run）"; else say "stele 安�
 
 if [ "$UNINSTALL" -eq 1 ]; then
   say "- 移除规则段"
-  if RB=$(rules_target); then
+  # 老二进制没有 rules 子命令时不能硬跑：set -e 会让脚本在这里中止，
+  # skill 卸载与收尾提示都不会执行。
+  # 顺序沿用原来的 rules_target：先看装好的那个，仓库里的构建可能更旧。
+  if RB=$(probe_target rules "$BIN_DIR/stele" "$HERE/stele"); then
     run "$RB" rules uninstall --agents-file "$RULES"
   else
-    say "  找不到 stele 二进制，无法移除规则段；可从仓库重新构建后运行 stele rules uninstall"
+    say "  找不到支持 rules 子命令的 stele 二进制；可从仓库重新构建后运行 stele rules uninstall"
   fi
   say "- 移除 skill 与各 harness 的接入口"
-  if RB=$(uninstall_target); then
+  if RB=$(probe_target skill "$HERE/stele" "$BIN_DIR/stele"); then
     run "$RB" skill uninstall
   else
     # 没有支持 skill 子命令的二进制（用户先删了程序，或装的是太老的版本）：

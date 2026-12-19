@@ -54,16 +54,16 @@ current=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' "$VERSION_FILE")
 
 # ---- 前置检查 ----
 
-case "${MAKE_TAG}${GIT_ALLOW_ANY_BRANCH:-}" in
-  1*) : ;;
-  *)
-    branch=$(git rev-parse --abbrev-ref HEAD)
-    case "$branch" in
-      master|main) : ;;
-      *) die "当前在分支 ${branch}；发布从 master/main 切（确有特殊需要设 GIT_ALLOW_ANY_BRANCH=1）" ;;
-    esac
-    ;;
-esac
+# 分支守卫：切版与打 tag 都只能从 master/main 做。
+# --tag 不是绕过理由（它只是顺手打个 tag）；确有必要时用 GIT_ALLOW_ANY_BRANCH=1
+# 显式放行——显式逃生口得真的能用，否则这条提示就是骗人的。
+if [ "${GIT_ALLOW_ANY_BRANCH:-}" != "1" ]; then
+  branch=$(git rev-parse --abbrev-ref HEAD)
+  case "$branch" in
+    master|main) : ;;
+    *) die "当前在分支 ${branch}；发布从 master/main 切（确有特殊需要设 GIT_ALLOW_ANY_BRANCH=1）" ;;
+  esac
+fi
 
 if [ -n "$(git status --porcelain)" ]; then
   die "工作区不干净（git status --porcelain 非空）；切版要在干净树上做"

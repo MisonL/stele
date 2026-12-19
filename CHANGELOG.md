@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- `scripts/bump.sh` 的分支守卫被 `--tag` 绕过：守卫写成 `case "${MAKE_TAG}${GIT_ALLOW_ANY_BRANCH:-}" in 1*)`，`--tag` 时串是 `"1"` 直接跳过检查，而 `GIT_ALLOW_ANY_BRANCH=1` 时串是 `"01"` 反而仍被拒——正反都反了。功能分支上 `bump PATCH --tag` 能真的切版本、打 tag，而提示还写着「推 master」。现在守卫独立判断，逃生口真的能用；`tests/versioning.sh` 补了这两条拒绝/放行路径。
+- `scripts/changelog-audit.sh` 用 bash 专有的 `$'\n'` 取第一个 tag：Ubuntu 的 `/bin/sh`（dash）下不展开，把整个 tag 列表当成一个版本号，于是「已发布但没打 tag」被放过。`release.yml` 在 ubuntu 上跑的发版门禁因此假绿，而 CI 里只有 macOS job 跑 `make versioning`（macOS 的 sh 是 bash，测不出来）。改成 POSIX 写法，ubuntu 的 test job 补跑 `make versioning`。
+- `tests/acceptance.sh` 不清理调用者环境里的落点开关（`AGENTS_HOME` 等，install.sh 的公开开关，优先级高于 HOME）：残留一个就会让隔离验收把规则段写进真实 `~/.agents/AGENTS.md`，而且中途 `die` 时不会走卸载、残留留在那儿。脚本开头显式 `unset` 全部落点开关。
+- `verify.sh` 的「密钥拦截」步骤恒过：`stele add` 少给 `--when/--no-when` 会先被用法错误拦下（exit 2），根本没走到内容扫描——把密钥扫描整个关掉，这一步照样绿。现在带 `--no-when`，并断言错误里说的是「密钥」。
+- `install.sh` 的落点开关接受相对路径：会按调用者当前目录解释，可能把规则段写进正在克隆的仓库；现在要求绝对路径。卸载时规则段那一步步也先探测二进制是否支持 `rules` 子命令（不支持的老版本会让 `set -e` 在 skill 卸载与收尾提示之前中止）。
 - `stele doctor --json` 检出阻断级问题时仍返回 0（文本模式返回 1）：退出码不该随
   输出格式变化（ADR 0005 的理由就是「脚本会 `if stele ls; then`」）。现在两种模式
   同码，CI 用 `--json` 判健康才有效。

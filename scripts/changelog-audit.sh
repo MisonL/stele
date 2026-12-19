@@ -51,7 +51,10 @@ first_heading=$(grep -m1 '^## \[' "$CHANGELOG" | sed 's/^\(## \[[^]]*\]\).*/\1/'
 
 # 带 v 前缀的三段式 tag（版本序）；earliest 是 tag 纪律起点
 tags=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V || true)
-earliest_tag_ver=${tags%%$'\n'*}
+# 用 POSIX 写法取第一行：$'\n' 是 bash 专有，dash（Ubuntu 的 /bin/sh）下不展开，
+# 会把整个 tag 列表当成一个版本号，比较结果恒为「一致」——发版门禁就此漏掉
+# 「已发布但没打 tag」。
+earliest_tag_ver=$(printf '%s\n' "$tags" | head -n 1)
 earliest_tag_ver=${earliest_tag_ver#v}
 case "$earliest_tag_ver" in *.*) ;; *) earliest_tag_ver="" ;; esac
 

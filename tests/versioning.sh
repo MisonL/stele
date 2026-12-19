@@ -147,6 +147,24 @@ ok "拒绝：重发已存在的版本段"
 out=$(./scripts/bump.sh PATCH --set 9.9.9 2>&1); rc=$?
 [ $rc -ne 0 ] || die "PATCH 与 --set 同给应被拒绝"
 ok "拒绝：PATCH 与 --set 同给"
+
+# 分支守卫：切版与打 tag 都只能从 master/main 做。--tag 不是绕过理由——
+# 它只是顺手打个 tag；守卫要是被它跳过，功能分支上就能真的切出版本。
+# 先在 master 上准备一条待发布内容（逃生口那条要能真的切出一次）。
+add_unreleased_note "测试条目：分支守卫"
+git checkout -q -b feature/guard-test
+out=$(./scripts/bump.sh PATCH --tag 2>&1); rc=$?
+[ $rc -ne 0 ] || die "功能分支上切版 + 打 tag 应被拒绝"
+assert_contains "$out" "当前在分支" "错误信息要说清原因"
+ok "拒绝：功能分支上切版 + 打 tag"
+
+# 显式逃生口（GIT_ALLOW_ANY_BRANCH=1）得真的能用，否则上面那句提示是骗人的。
+out=$(GIT_ALLOW_ANY_BRANCH=1 ./scripts/bump.sh PATCH 2>&1); rc=$?
+git checkout -q -- internal/version/version.go CHANGELOG.md
+git checkout -q master
+git branch -q -D feature/guard-test
+[ $rc -eq 0 ] || die "GIT_ALLOW_ANY_BRANCH=1 时应放行: $out"
+ok "放行：GIT_ALLOW_ANY_BRANCH=1"
 set -e
 
 # ---- 4. release-notes.sh ----

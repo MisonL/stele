@@ -3,6 +3,15 @@
 # 全程不碰真实家目录；结束时对比真实 AGENTS.md 的哈希确认零改动。
 set -eu
 
+# 隔离：install.sh 与 stele 的落点开关优先级高于 HOME（AGENTS_HOME 等本来就是
+# 给用户改落点用的）。调用者环境里只要残留一个 AGENTS_HOME，本脚本就会把规则段
+# 写进真实家目录——而且中途 die 时不会走卸载，残留留在那儿。全部显式清掉。
+unset AGENTS_HOME STELE_BIN_DIR CLAUDE_SKILLS CODEX_SKILLS \
+      STELE_SKILL_DIR STELE_CLAUDE_SKILLS STELE_CODEX_SKILLS STELE_AGENTS_FILE
+# 同理：本脚本要在临时副本里跑 git（init / remote add / status），调用环境残留
+# GIT_DIR 之类会让这些命令作用到用户的真实仓库上（与 tests/versioning.sh 同一手法）。
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR STELE_HOME
+
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # 先确认 HERE 真的是仓库根：脚本被复制到别处时 dirname 推导会指向 /，
 # 后面 cp -R "$HERE" 就会去复制整个文件系统根。
@@ -55,7 +64,7 @@ PY
 cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
 
 step=0
-say() { step=$((step + 1)); printf '\n== %d/7 %s ==\n' "$step" "$1"; }
+say() { step=$((step + 1)); printf '\n== %d/8 %s ==\n' "$step" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
 say "在仓库副本里构建"
@@ -124,5 +133,28 @@ if [ -n "$REAL_HASH" ]; then
 else
   printf '  卸载逐字节还原\n'
 fi
+
+say "卸载回退：装好的二进制太老时用仓库里的构建"
+# 上一段已把规则段卸干净；重新装一遍，再往 $BIN_DIR 放一个「对 rules status 返回 2
+# （不认识子命令）」的假老二进制。install.sh 应当跳过它、改用仓库里的构建，
+# 而不是直接说「找不到」把规则段留在主档里。
+( cd "$BUILD" && HOME="$FAKE" ./install.sh > /dev/null ) || die "重新安装失败"
+mv "$FAKE/.local/bin/stele" "$FAKE/.local/bin/stele.real"
+cat > "$FAKE/.local/bin/stele" <<'OLD'
+#!/bin/sh
+echo "old-binary: $*" >> "$HOME/probe.log"
+exit 2
+OLD
+chmod +x "$FAKE/.local/bin/stele"
+( cd "$BUILD" && HOME="$FAKE" ./install.sh --uninstall > /dev/null ) \
+  || die "装好的二进制太老时的卸载失败"
+grep -q "rules status" "$FAKE/probe.log" || die "install.sh 没探测装好的那个二进制"
+cmp -s "$FAKE/AGENTS.before.md" "$FAKE/.agents/AGENTS.md" || die "回退后主档未逐字节还原"
+[ ! -e "$FAKE/.agents/skills/stele/SKILL.md" ] || die "回退后 skill 文件还在"
+if [ -n "$REAL_HASH" ]; then
+  NOW=$(sha256 "$REAL_AGENTS")
+  [ "$NOW" = "$REAL_HASH" ] || die "回退卸载改动了真实 AGENTS.md"
+fi
+printf '  旧二进制被跳过，仓库构建完成卸载并逐字节还原\n'
 
 printf '\n隔离验收全部通过（未触碰真实家目录）\n'

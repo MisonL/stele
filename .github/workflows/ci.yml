@@ -49,6 +49,11 @@ jobs:
           cache: false
       - name: 单元测试（含竞态检测）
         run: make race
+      # 版本体系（bump.sh / changelog-audit.sh）也要在 ubuntu 上真跑一遍：
+      # 这里的 /bin/sh 是 dash，macOS 上是 bash——bash 专有写法（比如 $'\n'）
+      # 只在 macOS 上测过就等于没测，发版门禁会在 Ubuntu 上静默放行。
+      - name: 版本体系端到端（dash）
+        run: make versioning
 
   # macOS 相关行为（权限位、软链、flock、home 路径）收进一个 job：
   # 之前 lint/test/验收 各占一个 macOS runner 槽位，实测排队 15 分钟会被 GitHub
