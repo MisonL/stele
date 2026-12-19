@@ -117,6 +117,9 @@ func TestReplaceFailsFastOnReadOnlyTarget(t *testing.T) {
 	if !strings.Contains(err.Error(), "只读") {
 		t.Fatalf("错误应说明是只读属性: %v", err)
 	}
+	if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+		t.Fatalf("错误应保留原始原因: %v", err)
+	}
 	if d := time.Since(start); d > 300*time.Millisecond {
 		t.Fatalf("只读目标不该退避等待，实际耗时 %v", d)
 	}

@@ -11,7 +11,8 @@ import (
 )
 
 // renameFile 与 sleep 便于测试注入失败序列与核对退避节奏；生产环境就是
-// os.Rename / time.Sleep。
+// os.Rename / time.Sleep。包级可变，只有测试会改它们——相关测试必须串行，
+// 别加 t.Parallel()。
 var (
 	renameFile = os.Rename
 	sleep      = time.Sleep
@@ -38,15 +39,16 @@ func Replace(from, to string) error {
 		if !retryable(err) {
 			return last
 		}
-		if isReadOnly(to) {
-			return fmt.Errorf("目标 %s 带只读属性，Windows 上无法替换（去掉只读再试）: %w", to, err)
+		if reason := permanentTarget(to); reason != "" {
+			return fmt.Errorf("替换 %s 失败：%s: %w", to, reason, err)
 		}
 		if i == attempts-1 {
 			break
 		}
 		sleep(time.Duration(20*(1<<i)) * time.Millisecond) // 20,40,80,160,320
 	}
-	return fmt.Errorf("替换 %s 失败（已重试 %d 次，目标可能被别的进程持续占用）: %w", to, attempts, last)
+	return fmt.Errorf("替换 %s 失败（共尝试 %d 次、已重试 %d 次，目标可能被别的进程持续占用）: %w",
+		to, attempts, attempts-1, last)
 }
 
 // errSharingViolation 是 Windows 的 ERROR_SHARING_VIOLATION（32）。
@@ -60,13 +62,22 @@ func retryable(err error) bool {
 		errors.Is(err, errSharingViolation)
 }
 
-// isReadOnly 报告目标文件是否带 FILE_ATTRIBUTE_READONLY。
-// MoveFileEx 对只读目标必然返回 ERROR_ACCESS_DENIED，谈不上是瞬时占用。
-func isReadOnly(path string) bool {
+// permanentTarget 报告目标是「重试也没用」的形态，返回可读的原因；不是就返回空。
+//
+// 两种：带 FILE_ATTRIBUTE_READONLY（MoveFileEx 必然返回 ERROR_ACCESS_DENIED），
+// 以及目标是个目录（文件替换不了目录，同样返回 ERROR_ACCESS_DENIED）。
+// 目标压根不存在时返回空——并发场景下它可能被另一进程换走又换回来，该重试。
+func permanentTarget(path string) string {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return false
+		return ""
 	}
-	attr, ok := fi.Sys().(*syscall.Win32FileAttributeData)
-	return ok && attr.FileAttributes&syscall.FILE_ATTRIBUTE_READONLY != 0
+	if fi.IsDir() {
+		return "目标是目录，无法用文件替换"
+	}
+	if attr, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok &&
+		attr.FileAttributes&syscall.FILE_ATTRIBUTE_READONLY != 0 {
+		return "目标带只读属性，去掉只读再试"
+	}
+	return ""
 }

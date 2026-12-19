@@ -42,6 +42,9 @@
   进程内互斥会静默失效。现在 key 归一化（绝对路径 + 解软链 + 折叠大小写）。
 - `UnlockFileEx` 的返回值未检查，`GOOS=windows` 下 errcheck 会报（以前没人看到，
   因为 lint 只在 ubuntu 上跑）。
+- `doctor` 现在也会报出原子写被强杀留下的 `.stele-tmp-*`（新的 `unfinished_write`
+  与 `unfinished_rename` 同级，退出码 1）：此前这类残留既不满足 `.md` 过滤、也不在
+  改名残留的检查里，对所有用户可见路径都是隐形的。
 
 ### Changed
 - CI 的 lint 现在额外以 `GOOS=windows` 跑一遍 golangci-lint：带 `//go:build windows`
