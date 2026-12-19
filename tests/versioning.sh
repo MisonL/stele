@@ -18,7 +18,10 @@ trap 'rm -rf "$WORK"' EXIT
 #   - 给 CHANGELOG 里每个已落日期的段打 tag；**当前版本故意不打**，
 #     这样第 1 步的 --tag-current 路径每次都会真跑一遍。
 mkdir -p "$WORK/repo"
-rsync -a --exclude '/.git/' "$HERE/" "$WORK/repo/"
+# 排除 '/.git'（不带斜杠）：worktree 里的 .git 是**文件**而不是目录，
+# 只写 '/.git/' 排除不到它，拷出来会带着主仓库的引用，git init 后
+# 就会出现「branch master already exists」。
+rsync -a --exclude '/.git' "$HERE/" "$WORK/repo/"
 cd "$WORK/repo"
 git init -q
 git config user.name "versioning-test"
