@@ -1,8 +1,4 @@
-# Changelog
-
 ## [Unreleased]
-
-## [0.5.1] - 2026-12-19
 
 ### Fixed
 - `stele doctor --json` 检出阻断级问题时仍返回 0（文本模式返回 1）：退出码不该随
@@ -20,6 +16,11 @@
   global` 也能认出自己的目录、不报它；不在 git 仓库里时文案改说「当前目录不在 git
   仓库里，无法判断这个项目目录是不是孤儿」，不再谎称「不属于当前仓库」。孤儿目录始终
   可见（Linux 容器专项第 6 步钉着这条），但只是提示级、不影响退出码。
+Unreleased]
+
+## [0.5.1] - 2026-12-19
+
+### Fixed
 - `stele skill status` 与 `stele skill uninstall` 对复制目录的判断粒度不一致：目录里
   还有用户文件时卸载会整目录跳过，status 却仍报 `unchanged`。现在两边一致——status
   会列出多余文件并说明卸载不会动它；目录里只有 stele 的文件加你的 `.stele-backup`
