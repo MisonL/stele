@@ -395,6 +395,10 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	switch {
 	case errors.As(err, &secret):
 		return c.fail("检测到密钥（规则 %s，第 %d 行），拒绝写入", secret.Rule, secret.Line)
+	case errors.Is(err, guard.ErrInvalidName):
+		// 标题落成的文件名不合法（Windows 保留设备名、控制字符）属参数问题：
+		// 改标题就能解决，不该跟运行时失败混在一起。
+		return c.usage("%v", err)
 	case errors.As(err, &titleExists):
 		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",
 			sc.Kind, titleExists.File, titleExists.ETag, idOf(titleExists.File), titleExists.ETag)

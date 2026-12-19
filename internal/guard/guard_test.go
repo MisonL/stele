@@ -169,7 +169,8 @@ func TestScanSecretsOpenAIProjectKeys(t *testing.T) {
 // Windows 保留设备名与控制字符：Unix 上合法但拿到 Windows 上用不了，或者会
 // 搅乱终端——写路径必须挡住（跨平台校验，不在 Windows 上才拦）。
 func TestValidateFileNameRejectsDevicesAndControlChars(t *testing.T) {
-	for _, bad := range []string{"NUL.md", "con.md", "COM1.md", "LPT9.md", "aux.md", "带\x1b控制.md", "带\x00空字节.md"} {
+	for _, bad := range []string{"NUL.md", "con.md", "COM1.md", "LPT9.md", "aux.md", "带\x1b控制.md", "带\x00空字节.md",
+		"NUL.tar.gz.md", "COM¹.md", "LPT³.md", "CONIN$.md", "CLOCK$.md"} {
 		if err := ValidateFileName(bad); err == nil {
 			t.Fatalf("%q 应被拒绝", bad)
 		}

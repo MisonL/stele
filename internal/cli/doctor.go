@@ -215,6 +215,10 @@ func badNameReason(name, stem string) string {
 	switch {
 	case guard.IsReservedName(name):
 		return "文件名是 v0.1 的索引保留名，不会被当作记忆"
+	case guard.IsWindowsDeviceName(name):
+		return "文件名是 Windows 保留设备名：在 Unix 上能用，拿到 Windows 上用不了（建议改名）"
+	case guard.HasControlChar(name):
+		return "文件名含控制字符：终端里会显示成乱码或被注入转义序列（建议改名）"
 	case len([]rune(stem)) > guard.SlugLimit:
 		return fmt.Sprintf("文件名超过 %d 字（当前 %d 字）", guard.SlugLimit, len([]rune(stem)))
 	case strings.ContainsAny(stem, " \t"):

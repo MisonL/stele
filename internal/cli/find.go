@@ -96,9 +96,9 @@ func (c *ctx) runFind(argv []string) int {
 		return c.writeJSON(results)
 	}
 	for _, r := range results {
-		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, r.ID, r.Title)
+		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, displayName(r.ID), displayName(r.Title))
 		if r.When != "" {
-			line += " — " + r.When
+			line += " — " + displayName(r.When)
 		}
 		fmt.Fprintln(c.out, line)
 	}

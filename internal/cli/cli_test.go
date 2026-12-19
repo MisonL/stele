@@ -685,34 +685,71 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 	}
 }
 
-// 读路径不能比写路径松：点开头的是 stele 自己的中间态，ls 看不见却能被 cat 读到；
-// 控制字符与 Windows 保留设备名也要挡住。
-func TestReadPathRejectsHiddenAndUnsafeNames(t *testing.T) {
+// 读路径只拒「点开头的中间态」：这类文件 ls 看不见却能被 cat 读到、还能被 edit。
+func TestReadPathRejectsHiddenIntermediates(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(gdir, ".stele-trash-abc.md")
+	if err := os.WriteFile(hidden, []byte("---\ntitle: x\nwhen: y\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "", "cat", ".stele-trash-abc.md")
+	if code != 2 {
+		t.Fatalf("cat 点开头的中间态应 exit 2，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "ID 不合法") {
+		t.Fatalf("错误信息应说 ID 不合法:\n%s", errOut)
+	}
+}
+
+// 名字「不规矩」但已经存在的文件（Windows 保留设备名、控制字符）必须照常读、
+// 照常被 doctor 扫（密钥扫描不能被读路径的收紧悄悄关掉）。
+func TestOddNamesStayReadableAndSecretScanned(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 不允许文件名含控制字符：这类文件建不出来")
+		t.Skip("Windows 建不出这类文件名（NUL.md 会被当设备名）")
 	}
 	home, _ := setupRepo(t)
 	gdir := filepath.Join(home, "global")
 	if err := os.MkdirAll(gdir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// 造三个「ls 看不见 / 读得到」或「不该能读」的文件。
-	hidden := filepath.Join(gdir, ".stele-trash-abc.md")
-	ctrl := filepath.Join(gdir, "带\x1b[31m控制符.md")
-	device := filepath.Join(gdir, "NUL.md")
-	for _, p := range []string{hidden, ctrl, device} {
-		if err := os.WriteFile(p, []byte("---\ntitle: x\nwhen: y\n---\n\n正文\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	// 设备名文件里藏一个密钥：doctor 必须报出来（阻断），不能因为读路径
+	// 收紧就静默跳过扫描。
+	body := "---\ntitle: NUL\nwhen: 触发\n---\n\nsk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"
+	if err := os.WriteFile(filepath.Join(gdir, "NUL.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, id := range []string{".stele-trash-abc.md", "带\x1b[31m控制符.md", "NUL.md"} {
-		code, _, errOut := runCLI(t, "", "cat", id)
-		if code != 2 {
-			t.Fatalf("cat %q 应 exit 2（ID 不合法），实际 %d", id, code)
-		}
-		if !strings.Contains(errOut, "ID 不合法") {
-			t.Fatalf("错误信息应说 ID 不合法:\n%s", errOut)
-		}
+	// 读得到。
+	code, out, errOut := runCLI(t, "", "cat", "NUL.md")
+	if code != 0 {
+		t.Fatalf("设备名文件应照常读: code=%d %s", code, errOut)
+	}
+	if !strings.Contains(out, "NUL") {
+		t.Fatalf("读出来应有这条记忆:\n%s", out)
+	}
+	// doctor 扫得到密钥（阻断级 exit 1）。
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("有密钥时 doctor 应 exit 1，实际 %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "密钥") && !strings.Contains(out, "命中") {
+		t.Fatalf("doctor 应报出命中密钥:\n%s", out)
+	}
+}
+
+// 写路径遇到 Windows 保留设备名要显式报错，不能静默换下一个名字
+// （NUL → NUL-2.md：文件名与标题对不上，那份记忆永远 cat 不到）。
+func TestAddRejectsWindowsDeviceNameTitle(t *testing.T) {
+	_, _ = setupRepo(t)
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "NUL", "--when", "触发", "正文")
+	if code != 2 {
+		t.Fatalf("设备名标题应 exit 2（用法错误），实际 %d（%s）", code, errOut)
+	}
+	if !strings.Contains(errOut, "NUL") {
+		t.Fatalf("错误信息应点名这个文件名:\n%s", errOut)
 	}
 }
 
@@ -766,5 +803,45 @@ func TestSyncDryRunDoesNotCreateGlobalDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "global")); err == nil {
 		t.Fatal("dry-run 不该创建全局目录")
+	}
+}
+
+// find 与 cat 的非正文输出（标题、when、文件名列表）也要转义控制字符。
+func TestFindAndCatEscapeControlChars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: 带\x1b[31m色的标题\nwhen: 带\x1b[32m色的触发\n---\n\n正文\n"
+	if err := os.WriteFile(filepath.Join(gdir, "带\x1b[31m文件.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// find：标题与 when 不能带裸 ESC。
+	code, out, _ := runCLI(t, "", "find", "色的标题", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("find 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("find 输出里不该有裸 ESC:\n%q", out)
+	}
+	// cat：when 行不能带裸 ESC。
+	code, out, _ = runCLI(t, "", "cat", "带\x1b[31m文件.md", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("cat 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("cat 输出里不该有裸 ESC:\n%q", out)
+	}
+	// cat 找不到时的「现有：…」列表也不能带裸 ESC。
+	code, _, errOut := runCLI(t, "", "cat", "不存在的条目", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("不存在的条目应 exit 1，实际 %d", code)
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("错误信息里不该有裸 ESC:\n%q", errOut)
 	}
 }

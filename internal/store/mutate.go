@@ -276,8 +276,11 @@ func (sc *Scope) pickName(title, exclude string) (string, error) {
 		if i > 1 {
 			name = fmt.Sprintf("%s-%d.md", base, i)
 		}
-		if guard.ValidateFileName(name) != nil {
-			continue
+		if err := guard.ValidateFileName(name); err != nil {
+			// 名字本身不合法（Windows 保留设备名、控制字符）时不能静默换
+			// 下一个槽位（NUL → NUL-2.md）：那会造出与标题对不上的文件，
+			// 而且「NUL」这份记忆永远 cat 不到。直接告诉调用方。
+			return "", err
 		}
 		if name == exclude {
 			return name, nil

@@ -111,7 +111,7 @@ func (c *ctx) runCat(argv []string) int {
 		fmt.Fprintf(c.out, "# %s (%s/%s)\n", displayName(doc.Title), hit.scope.Kind, displayName(hit.entry.ID()))
 		fmt.Fprintf(c.out, "etag: %s | age: %s\n", hit.entry.ETag, ageOf(hit.entry.MTime))
 		if doc.When != "" {
-			fmt.Fprintf(c.out, "when: %s\n", doc.When)
+			fmt.Fprintf(c.out, "when: %s\n", displayName(doc.When))
 		}
 		if doc.Body != "" {
 			fmt.Fprint(c.out, "\n"+doc.Body+"\n")
@@ -203,7 +203,7 @@ func listFiles(scopes []*store.Scope) string {
 			continue
 		}
 		for _, e := range entries {
-			names = append(names, e.ID())
+			names = append(names, displayName(e.ID()))
 		}
 	}
 	if len(names) == 0 {

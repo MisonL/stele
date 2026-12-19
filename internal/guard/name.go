@@ -61,12 +61,19 @@ var windowsDeviceNames = map[string]bool{
 	"com6": true, "com7": true, "com8": true, "com9": true,
 	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true,
 	"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+	// MS 文档另外列出 COM¹²³ / LPT¹²³（带上标的 1/2/3）与 CONIN$ / CONOUT$ / CLOCK$。
+	"com¹": true, "com²": true, "com³": true,
+	"lpt¹": true, "lpt²": true, "lpt³": true,
+	"conin$": true, "conout$": true, "clock$": true,
 }
 
 // IsWindowsDeviceName 判断文件名是不是 Windows 保留设备名（忽略大小写与扩展名）。
+//
+// Windows 是按**第一个**点分设备名的：NUL.tar.gz 与 NUL 是同一个设备。
+// 所以这里取第一个点之前的前缀，不是最后一个。
 func IsWindowsDeviceName(name string) bool {
 	base := name
-	if i := strings.LastIndexByte(base, '.'); i > 0 {
+	if i := strings.IndexByte(base, '.'); i > 0 {
 		base = base[:i]
 	}
 	return windowsDeviceNames[strings.ToLower(base)]
