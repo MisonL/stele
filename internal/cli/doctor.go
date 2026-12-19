@@ -73,7 +73,7 @@ func (c *ctx) runDoctor(argv []string) int {
 	}
 
 	issues = append(issues, c.crossScopeDuplicates(scopes)...)
-	issues = append(issues, c.orphanProjects(scopes)...)
+	issues = append(issues, c.orphanProjects()...)
 
 	blockingCount := 0
 	for _, it := range issues {
@@ -295,23 +295,23 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 
 // orphanProjects 列出 projects/ 下不属于当前仓库的记忆目录。
 // 仓库删除、改名或换 remote 后 id 会变，旧目录会永久孤儿——不自动删，但必须看得见。
-func (c *ctx) orphanProjects(scopes []*store.Scope) []doctorIssue {
+func (c *ctx) orphanProjects() []doctorIssue {
 	root := filepath.Join(c.store.Root, "projects")
 	dirents, err := os.ReadDir(root)
 	if err != nil {
 		return nil
 	}
 	cur := ""
-	for _, sc := range scopes {
-		if sc.Kind == store.KindProject && sc.Repo != nil {
-			cur = sc.Repo.ID
+	inRepo := false
+	// 当前仓库的 id 要与「这次检查了哪些 scope」无关：--scope global 时请求里
+	// 没有 project scope，但当前仓库自己的目录仍然不该被报成孤儿。
+	if all, err := c.scopesFor("all"); err == nil {
+		for _, sc := range all {
+			if sc.Kind == store.KindProject && sc.Repo != nil {
+				cur = sc.Repo.ID
+				inRepo = true
+			}
 		}
-	}
-	if cur == "" {
-		// 这次检查没包含 project scope（--scope global，或压根不在仓库里）：
-		// projects/ 下的目录既不在检查范围内，也没有「当前仓库」可比，
-		// 把它们报成问题是误报——跨仓库使用时每次 doctor --scope global 都会红。
-		return nil
 	}
 	var out []doctorIssue
 	for _, de := range dirents {
@@ -331,9 +331,12 @@ func (c *ctx) orphanProjects(scopes []*store.Scope) []doctorIssue {
 				newest = fi.ModTime().Unix()
 			}
 		}
-		detail := fmt.Sprintf("不属于当前仓库的记忆目录（%d 条）", count)
-		if cur != "" {
+		// 文案要说真话：不在仓库里时无从判断是不是孤儿，就别断言「不属于当前仓库」。
+		var detail string
+		if inRepo {
 			detail = fmt.Sprintf("不属于当前仓库 %s 的记忆目录（%d 条）；仓库删除或换 remote 后会变孤儿，确认后可 rm -rf", cur, count)
+		} else {
+			detail = fmt.Sprintf("当前目录不在 git 仓库里，无法判断这个项目目录是不是孤儿（%d 条记忆）", count)
 		}
 		out = append(out, doctorIssue{Scope: "projects", File: de.Name(), Kind: "orphan_project", Detail: detail})
 	}

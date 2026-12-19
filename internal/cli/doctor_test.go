@@ -159,10 +159,13 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 	}
 }
 
-// --scope global 不该把 projects/ 下的目录报成问题：那些目录不在这次检查的
-// 范围内，也没有「当前仓库」可比（跨仓库使用时每次都会红）。
-func TestDoctorGlobalScopeIgnoresOtherProjectDirs(t *testing.T) {
+// 孤儿项目目录必须看得见（Linux 容器专项也钉着这条），但只能是提示级；
+// 当前仓库自己的目录不算孤儿——哪怕这次查的是 --scope global。
+func TestDoctorOrphanProjectsAreVisibleAndAdvisory(t *testing.T) {
 	home, _ := setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "自己的", "--when", "触发", "正文。"); code != 0 {
+		t.Fatalf("写 project 记忆失败: %s", errOut)
+	}
 	other := filepath.Join(home, "projects", "otherrepo123456")
 	if err := os.MkdirAll(other, 0o700); err != nil {
 		t.Fatal(err)
@@ -171,25 +174,68 @@ func TestDoctorGlobalScopeIgnoresOtherProjectDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// --scope global：别的仓库目录仍然报出来（看得见），但只是提示级。
 	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
 	if code != 0 {
-		t.Fatalf("--scope global 不该因别的仓库目录而失败（exit=%d）:\n%s", code, out)
+		t.Fatalf("孤儿目录是提示级，--scope global 不该失败（exit=%d）:\n%s", code, out)
 	}
-	if strings.Contains(out, "不属于当前仓库") {
-		t.Fatalf("--scope global 不该报孤儿项目目录:\n%s", out)
+	if !strings.Contains(out, "otherrepo123456") {
+		t.Fatalf("--scope global 也该把别的仓库目录报出来:\n%s", out)
+	}
+	if !strings.Contains(out, "提示") {
+		t.Fatalf("应计入提示而不是问题:\n%s", out)
+	}
+	// 当前仓库自己的目录不能被报成孤儿（旧实现在 --scope global 时把 cur 算成 ""，
+	// 连自己的目录一起报）。按磁盘上的目录名核对。
+	projDirs, err := os.ReadDir(filepath.Join(home, "projects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := ""
+	for _, d := range projDirs {
+		if d.Name() != "otherrepo123456" {
+			own = d.Name()
+		}
+	}
+	if own == "" {
+		t.Fatal("没找到当前仓库的 project 目录")
+	}
+	if strings.Contains(out, "projects/"+own) {
+		t.Fatalf("当前仓库自己的目录（%s）不该被报成孤儿:\n%s", own, out)
 	}
 
-	// 全量检查时它该被报出来（那是它的用武之地），但只是提示级：
-	// 别的仓库的记忆目录不是当前仓库的健康问题。
+	// 全量检查同样只提示，且点名是哪个目录。
 	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
 	if code != 0 {
-		t.Fatalf("孤儿目录是提示级，不该让 doctor 失败（exit=%d）:\n%s", code, out)
+		t.Fatalf("--scope all 也不该因孤儿目录失败（exit=%d）:\n%s", code, out)
 	}
 	if !strings.Contains(out, "otherrepo123456") {
 		t.Fatalf("应指出是哪个目录:\n%s", out)
 	}
-	if !strings.Contains(out, "提示 1 条") {
-		t.Fatalf("应算作提示:\n%s", out)
+}
+
+// 不在任何 git 仓库里时，projects/ 下的目录仍要看得见，但不能谎称「不属于当前仓库」。
+func TestDoctorOrphanOutsideRepoUsesHonestWording(t *testing.T) {
+	home, _ := setup(t) // setup 不建 git 仓库
+	other := filepath.Join(home, "projects", "somegone-1234567890")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "孤儿.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("仓库外孤儿目录只是提示级（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "somegone-1234567890") {
+		t.Fatalf("仓库外也要看得见 project 目录:\n%s", out)
+	}
+	if strings.Contains(out, "不属于当前仓库") {
+		t.Fatalf("不在仓库里时不该断言「不属于当前仓库」:\n%s", out)
+	}
+	if !strings.Contains(out, "不在 git 仓库") {
+		t.Fatalf("文案应说明当前不在仓库里:\n%s", out)
 	}
 }
 
