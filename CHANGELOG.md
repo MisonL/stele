@@ -5,6 +5,14 @@
 ## [0.5.1] - 2026-12-19
 
 ### Fixed
+- `stele doctor --json` 检出阻断级问题时仍返回 0（文本模式返回 1）：退出码不该随
+  输出格式变化（ADR 0005 的理由就是「脚本会 `if stele ls; then`」）。现在两种模式
+  同码，CI 用 `--json` 判健康才有效。
+- `stele doctor` 把两种**正常状态**判成阻断：`cross_scope_dup`（同名条目跨作用域
+  并存是 DESIGN §5 支持的状态，读会要求消歧、写必须显式指定）与 `orphan_project`
+  （别的仓库的记忆目录）。任何同时用了 project 与 global、或有第二个仓库的装机，
+  `stele doctor` 都会恒 exit 1，健康检查失去区分能力。两条都降为提示级——仍然报出来，
+  只是不影响退出码。
 - `stele doctor --scope global` 在别的仓库有记忆目录时会误报「不属于当前仓库的记忆
   目录」并 exit 1：孤儿项目目录的检查拿「这次请求的 scope 里有没有 project」来定位
   当前仓库，`--scope global` 时拿到空值，于是把 `projects/` 下所有目录（包括当前

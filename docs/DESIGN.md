@@ -96,7 +96,8 @@ stele version
 - **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`when` 保持原样；只给 `--when` 则只改触发条件、正文不动。
 - **`rm` 必须带 etag**。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
-- 全部支持 `--json`：`ls`/`cat`/`find` 返回数组，`doctor` 返回对象。
+- 全部支持 `--json`：`ls`/`cat`/`find` 返回数组，`doctor` 返回对象。退出码与文本模式
+  一致（`doctor --json` 检出阻断问题时也是 1，`ok` 字段只是给程序看的同一份判断）。
 
 ## 5. 作用域模型：同名即歧义
 

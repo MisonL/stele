@@ -179,12 +179,74 @@ func TestDoctorGlobalScopeIgnoresOtherProjectDirs(t *testing.T) {
 		t.Fatalf("--scope global 不该报孤儿项目目录:\n%s", out)
 	}
 
-	// 全量检查时它该被报出来（那是它的用武之地）。
+	// 全量检查时它该被报出来（那是它的用武之地），但只是提示级：
+	// 别的仓库的记忆目录不是当前仓库的健康问题。
 	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
-	if code != 1 {
-		t.Fatalf("--scope all 报出孤儿目录时应 exit 1，实际 %d:\n%s", code, out)
+	if code != 0 {
+		t.Fatalf("孤儿目录是提示级，不该让 doctor 失败（exit=%d）:\n%s", code, out)
 	}
 	if !strings.Contains(out, "otherrepo123456") {
 		t.Fatalf("应指出是哪个目录:\n%s", out)
+	}
+	if !strings.Contains(out, "提示 1 条") {
+		t.Fatalf("应算作提示:\n%s", out)
+	}
+}
+
+// 退出码不能随输出格式变化（ADR 0005）：文本模式 exit 1 的情况，--json 也是 1。
+func TestDoctorJSONExitCodeMatchesText(t *testing.T) {
+	home, _ := setup(t)
+	if err := os.MkdirAll(filepath.Join(home, "global"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "global", "带凭证.md"),
+		[]byte("token: ghp_0123456789abcdefghijklmnopqrstuvwx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	codeText, _, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if codeText != 1 {
+		t.Fatalf("文本模式应 exit 1，实际 %d", codeText)
+	}
+	codeJSON, outJSON, _ := runCLI(t, "", "doctor", "--scope", "global", "--json")
+	if codeJSON != 1 {
+		t.Fatalf("--json 与文本模式同码，应 exit 1，实际 %d\n%s", codeJSON, outJSON)
+	}
+	if !strings.Contains(outJSON, `"ok":false`) {
+		t.Fatalf("--json 应报 ok:false:\n%s", outJSON)
+	}
+}
+
+// 跨作用域同名是受支持的状态（DESIGN §5）：doctor 要报出来，但只能是提示级——
+// 否则任何同时用了 project 与 global 的装机都会恒红。
+func TestDoctorCrossScopeDupIsAdvisory(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "同名条目", "--when", "触发", "项目那份。"); code != 0 {
+		t.Fatalf("写入 project 失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名条目", "--when", "触发", "全局那份。"); code != 0 {
+		t.Fatalf("写入 global 失败: %s", errOut)
+	}
+
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "all")
+	if code != 0 {
+		t.Fatalf("跨作用域同名是提示级，不该让 doctor 失败（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "跨作用域同名") {
+		t.Fatalf("仍应把同名报出来:\n%s", out)
+	}
+	if !strings.Contains(out, "提示 1 条") {
+		t.Fatalf("应计入提示而不是问题:\n%s", out)
+	}
+
+	// 真有阻断问题时仍然要红。
+	home := os.Getenv("STELE_HOME")
+	if err := os.WriteFile(filepath.Join(home, "global", "带凭证2.md"),
+		[]byte("aws_secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
+	if code != 1 {
+		t.Fatalf("命中密钥应 exit 1，实际 %d:\n%s", code, out)
 	}
 }

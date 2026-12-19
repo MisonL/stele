@@ -38,6 +38,12 @@ var advisoryKinds = map[string]bool{
 	"large":            true, // 8KB 一档，只是成本提示
 	"bad_name":         true, // 空格提示，明说「无需处理」
 	"when_not_trigger": true,
+	// 跨仓库/跨作用域的同名条目是受支持的状态（DESIGN §5）：读会要求消歧、
+	// 写必须显式指定作用域，数据本身没坏。多仓库装机下它们必然出现，
+	// 算阻断会让 doctor 对健康装机恒 exit 1，健康检查就失去区分能力。
+	"cross_scope_dup": true,
+	// 别的仓库的记忆目录：只要当前仓库的目录没问题，别人的目录不是健康问题。
+	"orphan_project": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -80,7 +86,14 @@ func (c *ctx) runDoctor(argv []string) int {
 	}
 
 	if p.boolean("json") {
-		return c.writeJSON(map[string]any{"ok": blockingCount == 0, "issues": issues})
+		// 退出码不能随输出格式变化（ADR 0005）：文本模式有问题返回 1，json 一样。
+		if code := c.writeJSON(map[string]any{"ok": blockingCount == 0, "issues": issues}); code != 0 {
+			return code
+		}
+		if blockingCount > 0 {
+			return 1
+		}
+		return 0
 	}
 	for _, item := range issues {
 		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
