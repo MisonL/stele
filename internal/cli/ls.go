@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"stele/internal/guard"
 	"stele/internal/store"
 )
 
@@ -40,16 +41,34 @@ func itemFor(sc *store.Scope, e store.Entry) itemJSON {
 
 // listLine 渲染一行：ID  AGE  TITLE — WHEN。
 func listLine(e store.Entry) string {
-	line := fmt.Sprintf("%s  %s  %s", e.ID(), ageOf(e.MTime), e.Doc.Title)
+	line := fmt.Sprintf("%s  %s  %s", displayName(e.ID()), ageOf(e.MTime), displayName(e.Doc.Title))
 	if e.Doc.When != "" {
 		when := e.Doc.When
 		// 截断的 when 不加省略号会被当成完整句子。
 		if r := []rune(when); len(r) > store.WhenLimit {
 			when = string(r[:store.WhenLimit]) + "…"
 		}
-		line += " — " + when
+		line += " — " + displayName(when)
 	}
 	return line
+}
+
+// displayName 把文件名里的控制字符转成可见形式再打印。
+// 手写 .md 是受支持的输入：文件名叫 "\x1b[31mred.md" 时，原样打印会把终端染色、
+// 甚至伪造一行输出。JSON 模式不受影响（编码器自己转义）。
+func displayName(s string) string {
+	if !guard.HasControlChar(s) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if guard.IsControlRune(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (c *ctx) runLs(argv []string, footer bool) int {
@@ -75,19 +94,36 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	}
 	lists := make([]listing, 0, len(scopes))
 	items := make([]itemJSON, 0)
+	var unreadable []string
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		lists = append(lists, listing{scope: sc, entries: entries})
-		for _, e := range entries {
+		lists = append(lists, listing{scope: sc, entries: res.Entries})
+		for _, e := range res.Entries {
 			items = append(items, itemFor(sc, e))
+		}
+		for _, name := range res.Unreadable {
+			unreadable = append(unreadable, string(sc.Kind)+"/"+name)
 		}
 	}
 
+	if len(unreadable) > 0 {
+		// 读不动的文件不能只被跳过：那样「列全了」是假的。名单走 stderr
+		// （--json 的 stdout 必须是纯 JSON），退出码非 0 与「有缺失」一致。
+		for _, name := range unreadable {
+			fmt.Fprintf(c.errw, "读取失败: %s（权限或内容损坏，未列入）\n", name)
+		}
+	}
 	if p.boolean("json") {
-		return c.writeJSON(items)
+		if code := c.writeJSON(items); code != 0 {
+			return code
+		}
+		if len(unreadable) > 0 {
+			return 1
+		}
+		return 0
 	}
 	for i, l := range lists {
 		// 始终打印作用域头：否则「（暂无记忆）」看不出是 project 还是 global。
@@ -105,6 +141,9 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	}
 	if footer {
 		c.printActions()
+	}
+	if len(unreadable) > 0 {
+		return 1
 	}
 	return 0
 }

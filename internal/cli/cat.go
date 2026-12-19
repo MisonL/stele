@@ -108,10 +108,10 @@ func (c *ctx) runCat(argv []string) int {
 			fmt.Fprint(c.out, "\n---\n")
 		}
 		doc := hit.entry.Doc
-		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Title, hit.scope.Kind, hit.entry.ID())
+		fmt.Fprintf(c.out, "# %s (%s/%s)\n", displayName(doc.Title), hit.scope.Kind, displayName(hit.entry.ID()))
 		fmt.Fprintf(c.out, "etag: %s | age: %s\n", hit.entry.ETag, ageOf(hit.entry.MTime))
 		if doc.When != "" {
-			fmt.Fprintf(c.out, "when: %s\n", doc.When)
+			fmt.Fprintf(c.out, "when: %s\n", displayName(doc.When))
 		}
 		if doc.Body != "" {
 			fmt.Fprint(c.out, "\n"+doc.Body+"\n")
@@ -181,13 +181,13 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 	for _, h := range hits {
 		names = append(names, string(h.scope.Kind))
 	}
-	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", id, strings.Join(names, " 和 "))
+	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", displayName(id), strings.Join(names, " 和 "))
 	for _, h := range hits {
-		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, h.entry.ID(), h.entry.ETag, ageOf(h.entry.MTime), h.entry.Doc.Title)
+		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, displayName(h.entry.ID()), h.entry.ETag, ageOf(h.entry.MTime), displayName(h.entry.Doc.Title))
 	}
 	qual := make([]string, 0, len(hits))
 	for _, h := range hits {
-		qual = append(qual, string(h.scope.Kind)+"/"+h.entry.ID())
+		qual = append(qual, displayName(string(h.scope.Kind)+"/"+h.entry.ID()))
 	}
 	fmt.Fprintf(c.errw, "读其中一条: %s stele cat %s\n", "", qual[0])
 	fmt.Fprintf(c.errw, "两条都要看:   stele cat %s\n", strings.Join(qual, " "))
@@ -197,19 +197,31 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 
 func listFiles(scopes []*store.Scope) string {
 	var names []string
+	var unreadable []string
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			continue
 		}
-		for _, e := range entries {
-			names = append(names, e.ID())
+		for _, e := range res.Entries {
+			names = append(names, displayName(e.ID()))
+		}
+		for _, f := range res.Unreadable {
+			unreadable = append(unreadable, string(sc.Kind)+"/"+displayName(f))
 		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && len(unreadable) == 0 {
 		return "（暂无记忆）"
 	}
-	return strings.Join(names, ", ")
+	parts := []string{}
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	if len(unreadable) > 0 {
+		// 读不动的文件也要说：漏掉它们会让人以为「就这些了」。
+		parts = append(parts, fmt.Sprintf("（另有 %d 个读不动：%s）", len(unreadable), strings.Join(unreadable, ", ")))
+	}
+	return strings.Join(parts, "；")
 }
 
 func describeScopes(scopes []*store.Scope) string {

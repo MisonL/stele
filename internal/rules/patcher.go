@@ -410,12 +410,19 @@ func Inspect(path string) (Status, error) {
 	hasStart := strings.Contains(text, StartMarker)
 	hasEnd := strings.Contains(text, EndMarker)
 	dup := strings.Count(text, StartMarker) > 1 || strings.Count(text, EndMarker) > 1
-	st.Corrupt = hasStart != hasEnd || dup
-	st.Present = hasStart && hasEnd && !dup
-	st.Offset = strings.Index(text, StartMarker)
+	// 顺序也要看：install（Patch）在 end 早于 start 时会拒绝改写，
+	// status 若只数个数就会说「规则段在」——排查工具自相矛盾最容易误判。
+	startIdx := strings.Index(text, StartMarker)
+	endIdx := strings.Index(text, EndMarker)
+	reversed := hasStart && hasEnd && endIdx < startIdx
+	st.Corrupt = hasStart != hasEnd || dup || reversed
+	st.Present = hasStart && hasEnd && !dup && !reversed
+	st.Offset = startIdx
 	switch {
 	case dup:
 		st.Message = "规则段标记不止一组，主档可能被改坏"
+	case reversed:
+		st.Message = "规则段标记顺序颠倒（end 在 start 之前），主档可能被改坏；install 会拒绝改写"
 	case st.Corrupt:
 		st.Message = "规则段标记不完整，主档可能被改坏"
 	case st.Present:

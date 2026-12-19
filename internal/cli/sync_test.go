@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"stele/internal/store"
 )
 
 // 本地 git 环境：避免污染真实配置，全部显式指定身份。
@@ -334,4 +336,103 @@ func TestSyncIgnoresGitConfigEnvInjection(t *testing.T) {
 		t.Fatal("外部 post-commit 钩子被执行了：config 注入变量没清干净")
 	}
 	_ = home
+}
+
+// sync 报密钥命中时打印的是磁盘上的真实文件名——带控制字符时要转义。
+func TestSyncSecretHitEscapesFileName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "带\x1b[31m密钥.md"
+	body := "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "", "sync")
+	if code == 0 {
+		t.Fatal("命中密钥时 sync 应失败")
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("密钥命中行不该带裸 ESC:\n%q", errOut)
+	}
+	if !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\n%q", errOut)
+	}
+}
+
+// .gitignore 必须忽略实现真正产生的临时文件前缀：
+// 原子写是 .stele-tmp-*，改名中间态是 .stele-trash-*（原来的 "*.tmp" 一条都匹配不到）。
+func TestSyncGitignoreMatchesRealTempPrefixes(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "global", ".gitignore"))
+	if err != nil {
+		t.Fatalf("应生成 .gitignore: %v", err)
+	}
+	for _, want := range []string{".stele.lock", ".stele-tmp-*", ".stele-trash-*"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf(".gitignore 应含 %q:\n%s", want, data)
+		}
+	}
+}
+
+// 老安装已有的 .gitignore 是旧内容（*.tmp），sync 时也要升级成正确的前缀。
+func TestSyncUpgradesOldGitignore(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := ".stele.lock\n*.tmp\n.stele-trash-*\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != ".stele.lock\n.stele-tmp-*\n.stele-trash-*\n" {
+		t.Fatalf("旧版 .gitignore 应被升级: %q", string(data))
+	}
+}
+
+// 用户自己改过的 .gitignore 不该被 sync 覆盖。
+func TestSyncKeepsCustomGitignore(t *testing.T) {
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	custom := "# 我自己的忽略规则\n*.bak\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync"); code != 0 {
+		t.Fatalf("sync 失败: %d %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != custom {
+		t.Fatalf("用户自定义的 .gitignore 不该被覆盖: %q", string(data))
+	}
 }

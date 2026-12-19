@@ -72,7 +72,11 @@ func (c *ctx) runRules(argv []string) int {
 		}
 		fmt.Fprintf(c.out, "%s\n", st.Message)
 		fmt.Fprintf(c.out, "主档: %s\n", st.Path)
-		if !st.Present {
+		switch {
+		case st.Corrupt:
+			// 主档被改坏时 install 会拒绝改写——不能说「可插入」。
+			fmt.Fprintln(c.out, "提示: 主档的规则段标记有问题，stele rules install 会拒绝改写，请先手工检查")
+		case !st.Present:
 			fmt.Fprintln(c.out, "提示: stele rules install 可插入规则段")
 		}
 		return 0

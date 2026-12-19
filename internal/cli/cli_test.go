@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"stele/internal/rules"
 	"stele/internal/store"
 	"stele/internal/version"
 )
@@ -431,12 +432,16 @@ func TestSameContentSameETagBlocked(t *testing.T) {
 func TestAddTwinNotice(t *testing.T) {
 	setupRepo(t)
 	_, _, _ = runCLI(t, "", "add", "--title", "审批人", "--when", "项目场景", "项目内容")
-	code, out, _ := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容")
+	code, out, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容")
 	if code != 0 {
 		t.Fatal("add 本身应成功")
 	}
-	if !strings.Contains(out, "注意: project 里已有同名条目") {
-		t.Fatalf("缺提示:\n%s", out)
+	// 提醒走 stderr：stdout 是正经输出，脚本会拿它做解析。
+	if !strings.Contains(errOut, "注意: project 里已有同名条目") {
+		t.Fatalf("缺提示:\n%s", errOut)
+	}
+	if strings.Contains(out, "注意:") {
+		t.Fatalf("提醒不该混进 stdout:\n%s", out)
 	}
 }
 
@@ -678,5 +683,284 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "用法:") {
 			t.Fatalf("%v 应正常打印帮助: code=%d\n%s", args, code, out)
 		}
+	}
+}
+
+// rules status 与 rules install 对主档的判断必须一致：标记顺序颠倒时，
+// status 不能说「可插入规则段」（install 会拒绝改写）。
+func TestRulesStatusMatchesInstallJudgement(t *testing.T) {
+	home, _ := setup(t)
+	target := filepath.Join(home, "AGENTS.md")
+	body := "# 主档\n\n" + rules.EndMarker + "\n规则内容\n" + rules.StartMarker + "\n\n尾部\n"
+	if err := os.WriteFile(target, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "rules", "status", "--agents-file", target)
+	if code != 0 {
+		t.Fatalf("rules status 应 exit 0: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "顺序颠倒") {
+		t.Fatalf("应说明顺序颠倒:\n%s", out)
+	}
+	if strings.Contains(out, "可插入规则段") {
+		t.Fatalf("主档坏了就不该说「可插入规则段」（install 会拒绝）:\n%s", out)
+	}
+}
+
+// 读路径只拒「点开头的中间态」：这类文件 ls 看不见却能被 cat 读到、还能被 edit。
+func TestReadPathRejectsHiddenIntermediates(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(gdir, ".stele-trash-abc.md")
+	if err := os.WriteFile(hidden, []byte("---\ntitle: x\nwhen: y\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "", "cat", ".stele-trash-abc.md")
+	if code != 2 {
+		t.Fatalf("cat 点开头的中间态应 exit 2，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "ID 不合法") {
+		t.Fatalf("错误信息应说 ID 不合法:\n%s", errOut)
+	}
+}
+
+// 名字「不规矩」但已经存在的文件（Windows 保留设备名、控制字符）必须照常读、
+// 照常被 doctor 扫（密钥扫描不能被读路径的收紧悄悄关掉）。
+func TestOddNamesStayReadableAndSecretScanned(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 建不出这类文件名（NUL.md 会被当设备名）")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 设备名文件里藏一个密钥：doctor 必须报出来（阻断），不能因为读路径
+	// 收紧就静默跳过扫描。
+	body := "---\ntitle: NUL\nwhen: 触发\n---\n\nsk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"
+	if err := os.WriteFile(filepath.Join(gdir, "NUL.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 读得到。
+	code, out, errOut := runCLI(t, "", "cat", "NUL.md")
+	if code != 0 {
+		t.Fatalf("设备名文件应照常读: code=%d %s", code, errOut)
+	}
+	if !strings.Contains(out, "NUL") {
+		t.Fatalf("读出来应有这条记忆:\n%s", out)
+	}
+	// doctor 扫得到密钥（阻断级 exit 1）。
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("有密钥时 doctor 应 exit 1，实际 %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "密钥") && !strings.Contains(out, "命中") {
+		t.Fatalf("doctor 应报出命中密钥:\n%s", out)
+	}
+}
+
+// 写路径遇到 Windows 保留设备名要显式报错，不能静默换下一个名字
+// （NUL → NUL-2.md：文件名与标题对不上，那份记忆永远 cat 不到）。
+func TestAddRejectsWindowsDeviceNameTitle(t *testing.T) {
+	_, _ = setupRepo(t)
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "NUL", "--when", "触发", "正文")
+	if code != 2 {
+		t.Fatalf("设备名标题应 exit 2（用法错误），实际 %d（%s）", code, errOut)
+	}
+	if !strings.Contains(errOut, "NUL") {
+		t.Fatalf("错误信息应点名这个文件名:\n%s", errOut)
+	}
+}
+
+// ls 的文本输出不能把文件名里的控制字符原样打到终端。
+func TestLsEscapesControlCharsInNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符：这类文件建不出来")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "带\x1b[31m控制符.md"
+	if err := os.WriteFile(filepath.Join(gdir, name), []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "", "ls", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("ls 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("输出里不该有裸 ESC 序列:\n%q", out)
+	}
+	if !strings.Contains(out, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\n%q", out)
+	}
+}
+
+// displayName 的控制字符转义本身（不依赖文件系统，跨平台都测）。
+func TestDisplayNameEscapesControlChars(t *testing.T) {
+	if got := displayName("正常名字"); got != "正常名字" {
+		t.Fatalf("正常名字应原样返回: %q", got)
+	}
+	if got := displayName("带\x1b[31m红\x1b[0m"); strings.Contains(got, "\x1b") {
+		t.Fatalf("转义后不该还有裸 ESC: %q", got)
+	}
+	if got := displayName("a\nb"); !strings.Contains(got, `\x0a`) {
+		t.Fatalf("换行应转成 \\x0a: %q", got)
+	}
+	if got := displayName("a\x7fb"); !strings.Contains(got, `\x7f`) {
+		t.Fatalf("DEL 应转成 \\x7f: %q", got)
+	}
+}
+
+// sync --dry-run 是「只是看看」：不该在用户家目录里建出 ~/.stele/global。
+func TestSyncDryRunDoesNotCreateGlobalDir(t *testing.T) {
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "sync", "--dry-run"); code != 0 {
+		t.Fatalf("sync --dry-run 应成功: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "global")); err == nil {
+		t.Fatal("dry-run 不该创建全局目录")
+	}
+}
+
+// find 与 cat 的非正文输出（标题、when、文件名列表）也要转义控制字符。
+func TestFindAndCatEscapeControlChars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: 带\x1b[31m色的标题\nwhen: 带\x1b[32m色的触发\n---\n\n正文\n"
+	if err := os.WriteFile(filepath.Join(gdir, "带\x1b[31m文件.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// find：标题与 when 不能带裸 ESC。
+	code, out, _ := runCLI(t, "", "find", "色的标题", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("find 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("find 输出里不该有裸 ESC:\n%q", out)
+	}
+	// cat：when 行不能带裸 ESC。
+	code, out, _ = runCLI(t, "", "cat", "带\x1b[31m文件.md", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("cat 应成功: %d", code)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("cat 输出里不该有裸 ESC:\n%q", out)
+	}
+	// cat 找不到时的「现有：…」列表也不能带裸 ESC。
+	code, _, errOut := runCLI(t, "", "cat", "不存在的条目", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("不存在的条目应 exit 1，实际 %d", code)
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("错误信息里不该有裸 ESC:\n%q", errOut)
+	}
+	// rm 的回显同样要转义（先取真 etag，让 rm 真的成功）。
+	_, catOut, _ := runCLI(t, "", "cat", "带\x1b[31m文件.md", "--scope", "global")
+	etag := ""
+	for _, line := range strings.Split(catOut, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.TrimPrefix(line, "etag: "))
+			etag = strings.TrimSpace(strings.SplitN(etag, " ", 2)[0])
+		}
+	}
+	if etag == "" {
+		t.Fatalf("应能从 cat 输出里拿到 etag:\n%s", catOut)
+	}
+	code, out, errOut = runCLI(t, "", "rm", "带\x1b[31m文件.md", "--scope", "global", "--etag", etag)
+	if code != 0 {
+		t.Fatalf("rm 应成功: %d %s", code, errOut)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("rm 的回显不该带裸 ESC:\n%q", out)
+	}
+}
+
+// 软链拒绝是运行时环境问题（exit 1），不是用法错误（2）——别与「标题落成的文件名
+// 不合法」混在一起。
+func TestSymlinkRejectionStaysRuntimeFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的软链语义不同")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("---\ntitle: 外部\nwhen: x\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(gdir, "link.md")); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	code, _, errOut := runCLI(t, "", "rm", "link.md", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("软链拒绝应 exit 1（运行时失败），实际 %d：%s", code, errOut)
+	}
+}
+
+// 保留名标题（如 memory）现在直接报错并说清落成的文件名，不再静默改成 memory-2.md。
+func TestAddRejectsReservedNameTitle(t *testing.T) {
+	setupRepo(t)
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "memory", "--when", "触发", "正文")
+	if code != 2 {
+		t.Fatalf("保留名标题应 exit 2，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "memory") {
+		t.Fatalf("错误信息应带出用户输入的标题:\\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "MEMORY.md") {
+		t.Fatalf("错误信息应带出实际落成的文件名:\\n%s", errOut)
+	}
+}
+
+// 跨作用域歧义消息里的「读其中一条 / 两条都要看」两行也要转义：它们回显的是
+// 文件名，带控制字符时不能原样进终端。
+func TestCatAmbiguityHintEscapesControlChars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	name := "带\x1b[31m同名.md"
+	body := []byte("---\ntitle: 同名\nwhen: 触发\n---\n\n正文\n")
+	// 先在 project 作用域写一条正常的记忆，作用域目录才会被建出来。
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "占位", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写 project 记忆失败: %s", errOut)
+	}
+	// project 作用域在 <根>/projects/<repo-id>/，global 在 <根>/global/。
+	projRoot := filepath.Join(home, "projects")
+	entries, err := os.ReadDir(projRoot)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("应能找到 project 作用域目录: %v", err)
+	}
+	for _, dir := range []string{filepath.Join(projRoot, entries[0].Name()), filepath.Join(home, "global")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, errOut := runCLI(t, "", "cat", name)
+	if code != 2 {
+		t.Fatalf("同名歧义应 exit 2，实际 %d", code)
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("歧义提示里不该有裸 ESC:\\n%q", errOut)
+	}
+	if !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\\n%q", errOut)
 	}
 }
