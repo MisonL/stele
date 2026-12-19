@@ -85,9 +85,23 @@ func (c *ctx) runSync(argv []string) int {
 		}
 	}
 	ignore := filepath.Join(dir, ".gitignore")
-	if _, err := os.Stat(ignore); errors.Is(err, os.ErrNotExist) && !dry {
-		if err := os.WriteFile(ignore, []byte(".stele.lock\n*.tmp\n.stele-trash-*\n"), 0o600); err != nil {
-			return c.fail("写 .gitignore 失败: %v", err)
+	if !dry {
+		// 前缀要与实现对齐：原子写的临时文件是 .stele-tmp-*（store/atomic.go），
+		// 改名中间态是 .stele-trash-*。原来的 "*.tmp" 一条都匹配不到真正的
+		// 临时文件。
+		//
+		// 老安装已经有 .gitignore 了（内容是旧的三行），只在不存在时写的话
+		// 他们永远拿不到修复。识别出旧版本就重写为正确内容；用户自己改过的
+		// 其它内容不动（只在这三行是「已知旧版」时替换）。
+		want := ".stele.lock\n.stele-tmp-*\n.stele-trash-*\n"
+		old := ".stele.lock\n*.tmp\n.stele-trash-*\n"
+		cur, err := os.ReadFile(ignore)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && string(cur) == old) {
+			if err := os.WriteFile(ignore, []byte(want), 0o600); err != nil {
+				return c.fail("写 .gitignore 失败: %v", err)
+			}
+		} else if err != nil {
+			return c.fail("读取 .gitignore 失败: %v", err)
 		}
 	}
 

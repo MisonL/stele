@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+
 - `stele ls`/`find`/`cat`/`doctor` 的文本模式原样打印文件名与标题：手写的 `.md` 文件名或
   标题里带 ANSI 转义序列时，会把终端染色、甚至伪造一行输出。现在打印前把控制字符转成
   `\xNN`（覆盖标题、when、文件名列表、歧义提示、问题行、写操作回显；`--json` 本来就会
@@ -36,13 +37,29 @@
   存储（其余命令照旧在存储不可用时报错）。
 - `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
   `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
+- `Edit` / `Remove` 的软链检查在取目录锁**之前**做（`Add` 在锁内）：检查与操作之间
+  存在 TOCTOU 窗口——文件可能在两步之间被换成指向目录外的软链。三处现在统一在锁内检查。
+  副作用：被软链拒绝的 `edit`/`rm` 现在会在目录里留下 `.stele.lock`（以前不会）。
+- 改名时若上次的中间态还在（崩溃残留 `.stele-trash-<file>`），`atomicfile.Replace` 会
+  直接把它覆盖，那份内容就没了。现在残留会被避开（改名另存 `.stele-trash-<file>.1`），
+  `doctor` 仍会把它报出来。
+- `sync` 写的 `.gitignore` 忽略的是 `*.tmp`，而实现真正产生的临时文件叫
+  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留是未跟踪文件，会一直留在
+  `git status` 里（`git ls-files --others` 能看到；提交用的是显式清单，不会误提交）。
+  现在忽略 `.stele-tmp-*` 与 `.stele-trash-*`，并会把老安装的旧版 `.gitignore` 升级掉
+  （DESIGN §9 同步）。
+- `SECURITY.md` 说「作用域目录必须是真实目录」，而 DESIGN §8 与实现都**允许记忆目录
+  本身是软链**（有意设计：家目录在别的盘上很常见）。现在 SECURITY.md 改成准确口径：
+  目录本身可以是软链，但目录以下每一级都不许是软链。
+- `stele rm` 不可撤销（没有回收站）此前只在 DESIGN 里间接提到，README 的命令表没写。
+  现在 README 明确写出，并提示删前先 `stele cat` 看一眼。
 
 ### Changed
+
 - `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
   `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
   **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
   `action` 字段（`add`/`edit`/`rm`）。
-
 
 ## [0.5.2] - 2026-12-19
 
