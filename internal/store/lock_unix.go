@@ -20,6 +20,7 @@ func acquireLock(dir string) (*fileLock, error) {
 	if err != nil {
 		return nil, err
 	}
+	noteAboutToLock()
 	for {
 		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
 		if err == syscall.EINTR {

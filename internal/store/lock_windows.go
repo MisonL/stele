@@ -89,6 +89,7 @@ func acquireLock(dir string) (*fileLock, error) {
 		return nil, err
 	}
 	ov := windowsOverlapped{}
+	noteAboutToLock()
 	ret, _, callErr := procLockFileEx.Call(
 		uintptr(f.Fd()),
 		lockfileExclusiveLock,

@@ -135,9 +135,12 @@ func TestLockHelperProcess(t *testing.T) {
 	if dir == "" {
 		t.Skip("只在 TestLockExcludesOtherProcess 拉起时运行")
 	}
-	// 先报就绪，父进程才开始计「它还没退出」的窗口。
-	if err := os.WriteFile(filepath.Join(dir, lockReadyMarker), []byte("ready\n"), 0o600); err != nil {
-		t.Fatalf("写就绪标记失败: %v", err)
+	// 就绪标记写在阻塞调用之前一刻（钩子），而不是 acquireLock 外面：
+	// 后者会留下「标记已写、还没进 flock」的一小段窗口，无操作的锁也能过。
+	beforeBlockingLock = func() {
+		if err := os.WriteFile(filepath.Join(dir, lockReadyMarker), []byte("ready\n"), 0o600); err != nil {
+			t.Fatalf("写就绪标记失败: %v", err)
+		}
 	}
 	l, err := acquireLock(dir)
 	if err != nil {
