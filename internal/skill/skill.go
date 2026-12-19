@@ -489,6 +489,10 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 			rep.Action = "skipped"
 			rep.Detail = "真实目录不是 stele 复制的，未改动"
 			return rep, nil
+		case os.IsNotExist(rerr):
+			rep.Action = "skipped"
+			rep.Detail = "目录里有标记但没有 SKILL.md，未改动"
+			return rep, nil
 		case !owned:
 			// 标记在、哈希对不上：用户改过这份内容，不能删。
 			rep.Action = "skipped"
