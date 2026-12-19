@@ -37,6 +37,11 @@ const DirName = "stele"
 // FileName 是 skill 目录里的文件名。
 const FileName = "SKILL.md"
 
+// legacyMarkerText 是 0.5.0 之前预发布构建写进复制目录的固定文本（不含哈希）。
+// 那种目录没法靠哈希判断内容有没有被改过，所以只在「文件内容正好等于当前内嵌版」
+// 时认作我们写的（可以撤掉），其余情况一律保留——宁可留一个旧文件。
+const legacyMarkerText = "stele skill install 复制的目录"
+
 // markerName 是「这个目录由 stele 管理」的标记文件，里面记着我们写入内容的哈希。
 //
 // 它同时解决三件事：区分「是我们装的」与「用户自己写的」；区分「旧版」与
@@ -198,7 +203,11 @@ func Uninstall(l Layout, dryRun bool) (Result, error) {
 				if err := os.Remove(res.File); err != nil {
 					return res, fmt.Errorf("删除 %s 失败: %w", res.File, err)
 				}
-				_ = os.Remove(filepath.Join(l.Canonical, markerName))
+				if err := os.Remove(filepath.Join(l.Canonical, markerName)); err != nil && !os.IsNotExist(err) {
+					res.Warnings = append(res.Warnings,
+						fmt.Sprintf("标记文件没删掉：%s（%v），请手工删除",
+							filepath.Join(l.Canonical, markerName), err))
+				}
 				// 目录里还有别的东西就留着，并说出来。
 				left, derr := dirExtras(l.Canonical)
 				if derr != nil {
@@ -355,6 +364,10 @@ func ownership(dir string, file []byte) (bool, string) {
 		return false, "foreign"
 	}
 	if recorded == hashOf(string(file)) {
+		return true, "ok"
+	}
+	if recorded == legacyMarkerText && string(file) == content {
+		// 预发布构建留下的标记：没有哈希可比，内容一致才认。
 		return true, "ok"
 	}
 	return false, "modified"
@@ -574,11 +587,24 @@ func statusLink(l Layout, dir string) (LinkReport, error) {
 			return rep, nil
 		}
 		rep.Mode = "copy"
+		// 与 uninstallLink 同一套粒度：目录里还有别的文件时卸载会整目录跳过，
+		// status 也要说出来，否则同一落点两边说法不一致。
+		extra, xerr := dirExtras(rep.Path, FileName, markerName, backupName)
+		if xerr != nil {
+			return rep, xerr
+		}
 		switch {
 		case rerr != nil:
 			rep.Action, rep.Detail = "skipped", "复制目录里没有 SKILL.md"
+		case len(extra) > 0:
+			rep.Action, rep.Detail = "skipped", fmt.Sprintf(
+				"目录里还有 %d 个非 stele 文件（%s），卸载不会动它",
+				len(extra), strings.Join(extra, "、"))
 		case string(cur) == content:
 			rep.Action = "unchanged"
+			if _, berr := os.Stat(filepath.Join(rep.Path, backupName)); berr == nil {
+				rep.Detail = fmt.Sprintf("目录里还留着你的备份 %s（卸载时保留）", backupName)
+			}
 		case owned:
 			rep.Action, rep.Detail = "skipped", "复制目录里是旧版本，跑 stele skill install 升级"
 		default:

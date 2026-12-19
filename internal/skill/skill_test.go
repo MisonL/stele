@@ -797,3 +797,98 @@ func TestInstallOnReadOnlyDirWhenAlreadyCurrent(t *testing.T) {
 		t.Fatalf("应报 unchanged，实际 %s", res.Action)
 	}
 }
+
+// 0.5.0 之前预发布构建写进复制目录的是固定文本标记（不含哈希）：内容正好等于
+// 当前内嵌版就认作我们写的（可以撤掉）；内容不同则保留。
+func TestUninstallLegacyFixedTextMarker(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	if err := os.WriteFile(path, []byte(Content()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(legacyMarkerText+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "removed" {
+		t.Fatalf("内容与内嵌版一致的预发布目录应可卸载，实际 %s", res.Action)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("文件没删掉")
+	}
+
+	// 内容不一致：没有哈希可比，保留。
+	mustMkdir(t, l.Canonical)
+	if err := os.WriteFile(path, []byte("用户改过的内容\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(legacyMarkerText+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "kept" {
+		t.Fatalf("预发布标记 + 改过的内容应保留，实际 %s", res.Action)
+	}
+}
+
+// status 对复制目录的粒度要和 uninstall 一致：有额外文件时两边都不能说没事。
+func TestStatusReportsCopyDirExtrasAndBackup(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+
+	// 只有 stele 的文件：unchanged，不带多余说明。
+	st, err := Status(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range st.Links {
+		if rep.Path == link && rep.Action != "unchanged" {
+			t.Fatalf("干净的复制目录应报 unchanged，实际 %s（%s）", rep.Action, rep.Detail)
+		}
+	}
+
+	// 目录里还有用户的备份：仍是 unchanged，但说明备份会被保留。
+	backup := filepath.Join(link, backupName)
+	if err := os.WriteFile(backup, []byte("旧内容\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = Status(l)
+	for _, rep := range st.Links {
+		if rep.Path == link {
+			if rep.Action != "unchanged" {
+				t.Fatalf("只剩备份时仍应报 unchanged，实际 %s", rep.Action)
+			}
+			if !strings.Contains(rep.Detail, backupName) {
+				t.Fatalf("应说明备份会被保留: %q", rep.Detail)
+			}
+		}
+	}
+
+	// 目录里还有别的用户文件：skipped，并列出文件名（与卸载一致）。
+	if err := os.WriteFile(filepath.Join(link, "reference.md"), []byte("我的\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = Status(l)
+	for _, rep := range st.Links {
+		if rep.Path == link {
+			if rep.Action != "skipped" {
+				t.Fatalf("有额外文件时应报 skipped（卸载不会动它），实际 %s", rep.Action)
+			}
+			if !strings.Contains(rep.Detail, "reference.md") {
+				t.Fatalf("应列出多余的文件: %q", rep.Detail)
+			}
+		}
+	}
+}
