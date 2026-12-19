@@ -203,13 +203,23 @@ ok "release-notes：--file 写文件并打印路径"
 # 不认 TMPDIR：TMPDIR 不可写时它照样能写 /tmp，这里就要它失败。
 ro_tmp="$WORK/readonly-tmp"
 mkdir -p "$ro_tmp"
-chmod 500 "$ro_tmp"
-set +e
-out=$(TMPDIR="$ro_tmp" ./scripts/release-notes.sh 0.5.2 2>&1); rc=$?
-set -e
-chmod 700 "$ro_tmp" 2>/dev/null || true
-[ $rc -ne 0 ] || die "TMPDIR 不可写时 release-notes.sh 应失败（说明没用到 mktemp）"
-assert_contains "$out" "临时文件" "失败原因要说清是临时文件"
+if [ "$(id -u)" = "0" ]; then
+  # root 不受目录权限限制，mktemp 照样成功——这条断言在 root 下测不了。
+  printf '  跳过只读 TMPDIR 用例（root 不受目录权限限制）\n'
+  rm -rf "$ro_tmp"
+  ro_tmp=""
+fi
+if [ -n "$ro_tmp" ]; then
+  chmod 500 "$ro_tmp"
+fi
+if [ -n "$ro_tmp" ]; then
+  set +e
+  out=$(TMPDIR="$ro_tmp" ./scripts/release-notes.sh 0.5.2 2>&1); rc=$?
+  set -e
+  chmod 700 "$ro_tmp" 2>/dev/null || true
+  [ $rc -ne 0 ] || die "TMPDIR 不可写时 release-notes.sh 应失败（说明没用到 mktemp）"
+  assert_contains "$out" "临时文件" "失败原因要说清是临时文件"
+fi
 # 另外保留一条静态检查：脚本里不该再出现可预测的固定名。
 if grep -q 'stele-release-notes\.\$\$' scripts/release-notes.sh; then
   die "release-notes.sh 还在用可预测的临时文件名"
