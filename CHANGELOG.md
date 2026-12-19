@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- `install.sh --dry-run` 用 `$BIN_DIR/stele`（装好的那个）去跑 skill 的计划，而 dry-run
+  不执行安装步骤——那时装好的位置可能还是不支持 rules/skill 的老版本。现在优先用仓库里
+  刚构建的二进制。验收脚本补了一条「dry-run 不该调用装好的旧二进制」。
 - `rules install` 的可写性检查只看属主的写位：别人拥有的 0755 目录（`/usr/local`、`/etc`）
   会被判成「可写」，dry-run 说「将插入规则段」、真跑却失败。现在按当前身份相对属主/属组
   挑 owner/group/other 位（root 与 Windows 上不下结论，交给写的那一步报真实错误）。

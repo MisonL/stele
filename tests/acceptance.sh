@@ -164,7 +164,10 @@ rm -f "$FAKE/probe.log"
 ( cd "$BUILD" && HOME="$FAKE" ./install.sh --dry-run > /dev/null ) \
   || die "dry-run 失败"
 if [ -s "$FAKE/probe.log" ]; then
-  die "dry-run 用上了 $BIN_DIR 里的旧二进制（应当用仓库里的构建）"
+  # 注意：这里只能用假 HOME 里的固定路径——$BIN_DIR 是 install.sh 的变量，
+  # 验收脚本里没有它，set -u 下引用会直接中止（macOS 的 bash 3.2 还会把退出码
+  # 变成 0，真回归时这道门就不会红）。
+  die "dry-run 用上了 $FAKE/.local/bin/stele 里的旧二进制（应当用仓库里的构建）"
 fi
 printf '  dry-run 用的是仓库里的构建\n'
 
