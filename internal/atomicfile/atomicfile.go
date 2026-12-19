@@ -13,7 +13,9 @@ import (
 
 // Write 把 data 原子写到 path，文件权限为 mode，临时文件名前缀为 prefix。
 //
-// prefix 要能认出是自己的残留（doctor 的 unfinished_rename 靠它报残留文件）。
+// prefix 用来认出「这是 stele 自己留下的临时文件」：记忆目录里的 .stele-tmp-*
+// 会被 doctor 报成 unfinished_write；进程正常返回时临时文件一定被清掉，
+// 只有被强杀才会留下（规则段与 skill 目录里的同名文件需要手工清理）。
 // 失败时清掉临时文件，原因原样返回。
 func Write(path string, data []byte, mode os.FileMode, prefix string) error {
 	dir := filepath.Dir(path)
@@ -23,7 +25,7 @@ func Write(path string, data []byte, mode os.FileMode, prefix string) error {
 	}
 	tmp := f.Name()
 	// 清理路径：出错也只能忽略——真正的原因已经在返回值里了，
-	// 而残留的临时文件由 doctor 的 unfinished_rename 报出来。
+	// 而进程被强杀时残留的临时文件由 doctor 报出来。
 	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(tmp)

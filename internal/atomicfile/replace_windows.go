@@ -4,23 +4,33 @@ package atomicfile
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"time"
 )
 
+// renameFile 与 sleep 便于测试注入失败序列与核对退避节奏；生产环境就是
+// os.Rename / time.Sleep。
+var (
+	renameFile = os.Rename
+	sleep      = time.Sleep
+)
+
 // Replace 原子替换目标文件，并对被短暂占用的目标做短退避重试。
 //
-// Windows 上 os.Rename 在两种情况下直接失败：目标正被别的进程以不含
-// FILE_SHARE_DELETE 的方式打开（杀软、索引器，以及同一时刻另一个 stele 的
-// 读路径——读路径不取目录锁），或者目标是只读属性。这些通常只是毫秒级的窗口，
-// 退避重试能把偶发的「Access is denied」从用户面前消掉；持续占用仍然报错，
-// 不静默吞掉。
+// Windows 上 os.Rename 走 MoveFileEx(MOVEFILE_REPLACE_EXISTING)，在这两种情况下
+// 直接失败：目标正被别的进程以不含 FILE_SHARE_DELETE 的方式打开（杀软、索引器，
+// 以及同一时刻另一个 stele 的读路径——读路径不取目录锁），或者目标带只读属性。
+// 前者通常只是毫秒级的窗口，退避重试能把偶发的「Access is denied」从用户面前
+// 消掉；后者重试多少次都没用，直接给出能定位的原因。持续占用仍然报错，不静默吞掉。
+//
+// 退避 20/40/80/160/320ms（共 5 次等待、约 620ms），最多尝试 6 次。
 func Replace(from, to string) error {
 	const attempts = 6
 	var last error
 	for i := range attempts {
-		err := os.Rename(from, to)
+		err := renameFile(from, to)
 		if err == nil {
 			return nil
 		}
@@ -28,17 +38,35 @@ func Replace(from, to string) error {
 		if !retryable(err) {
 			return last
 		}
-		// 20, 40, 80, 160, 320, 640 毫秒
-		time.Sleep(time.Duration(20*(1<<i)) * time.Millisecond)
+		if isReadOnly(to) {
+			return fmt.Errorf("目标 %s 带只读属性，Windows 上无法替换（去掉只读再试）: %w", to, err)
+		}
+		if i == attempts-1 {
+			break
+		}
+		sleep(time.Duration(20*(1<<i)) * time.Millisecond) // 20,40,80,160,320
 	}
-	return last
+	return fmt.Errorf("替换 %s 失败（已重试 %d 次，目标可能被别的进程持续占用）: %w", to, attempts, last)
 }
 
 // errSharingViolation 是 Windows 的 ERROR_SHARING_VIOLATION（32）。
 // 标准库的 syscall 没有导出这个常量，只能写数值。
 const errSharingViolation = syscall.Errno(32)
 
+// retryable 只把「可能自己消失」的两类错误算作可重试。别的错误（路径非法、
+// 磁盘满、目标不存在）重试没有意义，立刻返回。
 func retryable(err error) bool {
 	return errors.Is(err, syscall.ERROR_ACCESS_DENIED) ||
 		errors.Is(err, errSharingViolation)
+}
+
+// isReadOnly 报告目标文件是否带 FILE_ATTRIBUTE_READONLY。
+// MoveFileEx 对只读目标必然返回 ERROR_ACCESS_DENIED，谈不上是瞬时占用。
+func isReadOnly(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	attr, ok := fi.Sys().(*syscall.Win32FileAttributeData)
+	return ok && attr.FileAttributes&syscall.FILE_ATTRIBUTE_READONLY != 0
 }

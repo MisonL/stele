@@ -31,7 +31,7 @@ func TestWriteCreatesAndOverwrites(t *testing.T) {
 	}
 }
 
-func TestWriteUsesModeAndPrefix(t *testing.T) {
+func TestWriteUsesMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows 的 chmod 只映射只读位，0600 断言不成立")
 	}
@@ -49,7 +49,25 @@ func TestWriteUsesModeAndPrefix(t *testing.T) {
 	}
 }
 
-func TestWriteErrorMentionsPathAndLeavesNoTemp(t *testing.T) {
+// 写失败时不能留下临时文件（目标是个目录，rename 必然失败）。
+func TestWriteFailureLeavesNoTempFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(target, []byte("x\n"), 0o644, ".stele-test-*"); err == nil {
+		t.Fatal("目标是目录时应该报错")
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".stele-test-") {
+			t.Fatalf("失败后留下临时文件: %s", e.Name())
+		}
+	}
+}
+
+func TestWriteErrorMentionsPath(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "nope")
 	path := filepath.Join(missing, "a.md")
