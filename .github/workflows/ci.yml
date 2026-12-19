@@ -33,8 +33,14 @@ jobs:
           version: v2.16.0
       # windows 专属的文件（LockFileEx 那套实现）在 linux 上根本不参与分析，
       # 只跑 ubuntu 上的 lint 永远发现不了它们的问题——比如被忽略的返回值。
+      # 复用同一个 action（二进制已在缓存里），只改步骤级 GOOS。
+      # 注意：golangci-lint-action v9 没有 outputs，别去引用它的安装路径。
       - name: golangci-lint（windows 专属代码）
-        run: GOOS=windows "${{ steps.golangci.outputs.install-dir }}/golangci-lint" run ./...
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+        env:
+          GOOS: windows
 
   test:
     name: test (ubuntu)
