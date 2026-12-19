@@ -41,15 +41,31 @@ func Run(argv []string) int {
 	return run(argv, stdout, stderr, stdin)
 }
 
-func run(argv []string, out, errw io.Writer, in io.Reader) int {
-	st, err := store.Open()
-	if err != nil {
-		fmt.Fprintf(errw, "错误: %v\n", err)
-		return 1
+// storelessCommands 是不需要记忆存储的命令：HOME 未设置或 ~/.stele 不可读时
+// （容器、CI、sudo 后的 shell 很常见）它们也要能跑——版本查询和帮助恰恰是这种
+// 场景下最先要用的。
+func isStorelessVerb(verb string) bool {
+	switch verb {
+	case "help", "-h", "--help", "version", "-v", "--version":
+		return true
 	}
+	return false
+}
+
+func run(argv []string, out, errw io.Writer, in io.Reader) int {
 	// stdout 的写错误要被记住：结果没写出去就不能算成功。
 	ow := &writer{w: out}
-	c := &ctx{store: st, out: ow, errw: errw, in: in}
+	c := &ctx{out: ow, errw: errw, in: in}
+	// help / version 不打开存储：dispatch 里的这两个分支不碰 c.store，
+	// 存储不可用时它们照样能用。
+	if !(len(argv) > 0 && isStorelessVerb(argv[0])) {
+		st, err := store.Open()
+		if err != nil {
+			fmt.Fprintf(errw, "错误: %v\n", err)
+			return ExitFailure
+		}
+		c.store = st
+	}
 	code := c.dispatch(argv)
 	if ow.failed() != nil && code == 0 {
 		fmt.Fprintf(errw, "错误: 输出失败: %v\n", ow.failed())

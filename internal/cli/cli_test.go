@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
+	"stele/internal/store"
 	"stele/internal/version"
 )
 
@@ -357,9 +359,10 @@ func TestCatCrossScopeAmbiguity(t *testing.T) {
 		t.Fatal(errOut)
 	}
 
+	// ADR 0005：歧义需要显式指定作用域，属用法错误（2），不是运行时失败（1）。
 	code, _, errOut := runCLI(t, "", "cat", "审批人")
-	if code != 1 {
-		t.Fatalf("歧义应 exit 1，实际 %d", code)
+	if code != 2 {
+		t.Fatalf("歧义应 exit 2，实际 %d", code)
 	}
 	for _, want := range []string{"project 和 global", "project/审批人", "global/审批人", "stele cat project/审批人"} {
 		if !strings.Contains(errOut, want) {
@@ -550,5 +553,114 @@ func TestTitleWithSpacesResolvesToSlugFile(t *testing.T) {
 	code, _, _ = runCLI(t, "", "rm", "--scope", "global", "带 空格 标题", "--etag", etag)
 	if code == 0 {
 		t.Fatal("etag 已过期，rm 应被拒")
+	}
+}
+
+// 非法 ID 是用法错误（2），不是「记忆不存在」（1）：拼路径的输入、空串都算。
+func TestInvalidIDIsUsageError(t *testing.T) {
+	_, _ = setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--title", "正常条目", "--when", "触发", "正文"); code != 0 {
+		t.Fatal(errOut)
+	}
+	// 注意 "." / ".." 会被归一成合法名字（".." → "...md"），按「不存在」处理；
+	// 这里测的是名字本身不合法的那一类。
+	for _, id := range []string{"", "a/b.md", "../../etc/passwd"} {
+		code, _, errOut := runCLI(t, "", "cat", id)
+		if code != 2 {
+			t.Fatalf("cat %q 应 exit 2，实际 %d（%s）", id, code, errOut)
+		}
+		if !strings.Contains(errOut, "ID 不合法") {
+			t.Fatalf("错误信息应说清 id 不合法:\n%s", errOut)
+		}
+	}
+	// 写路径同样：edit/rm 的非法 id 也应是 2。
+	if code, _, _ := runCLI(t, "", "edit", "a/b.md", "--etag", "x", "新正文"); code != 2 {
+		t.Fatalf("edit 非法 id 应 exit 2，实际 %d", code)
+	}
+	if code, _, _ := runCLI(t, "", "rm", "../x.md", "--etag", "x"); code != 2 {
+		t.Fatalf("rm 非法 id 应 exit 2，实际 %d", code)
+	}
+}
+
+// --scope 与 id 前缀矛盾是用法错误（2），两个方向都得拦。
+func TestScopeConflictIsUsageError(t *testing.T) {
+	_, _ = setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "全局条目", "--when", "触发", "正文"); code != 0 {
+		t.Fatal(errOut)
+	}
+	// 读：--scope project + global/X 曾经是「作用域不可用」exit 1。
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "project", "global/全局条目")
+	if code != 2 {
+		t.Fatalf("cat --scope project global/X 应 exit 2，实际 %d（%s）", code, errOut)
+	}
+	if !strings.Contains(errOut, "冲突") {
+		t.Fatalf("应说明冲突:\n%s", errOut)
+	}
+	// 写：--scope project + global/X 曾经被静默写成 global。
+	if code, _, errOut := runCLI(t, "", "edit", "--scope", "project", "global/全局条目", "--etag", "x", "新正文"); code != 2 {
+		t.Fatalf("edit --scope project global/X 应 exit 2，实际 %d（%s）", code, errOut)
+	}
+	// 写：--scope all 曾经被当成「没写」而静默自动定位。
+	if code, _, errOut := runCLI(t, "", "edit", "--scope", "all", "全局条目", "--etag", "x", "新正文"); code != 2 {
+		t.Fatalf("edit --scope all 应 exit 2，实际 %d（%s）", code, errOut)
+	}
+}
+
+// version / help 不需要存储：HOME 未设置时也要能跑（容器、CI、sudo 后的 shell
+// 里很常见——版本查询和帮助恰恰是这种场景下最先要用的）。
+func TestVersionAndHelpWorkWithoutHome(t *testing.T) {
+	t.Setenv(store.HomeEnv, "")
+	t.Setenv("HOME", "")
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", "")
+	}
+	code, out, errOut := runCLI(t, "", "version")
+	if code != 0 || !strings.Contains(out, "stele v") {
+		t.Fatalf("version 不应依赖存储: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if code, out, _ := runCLI(t, "", "help"); code != 0 || !strings.Contains(out, "用法:") {
+		t.Fatalf("help 不应依赖存储: code=%d\n%s", code, out)
+	}
+	// 其它命令照旧要存储（这里报存储错误，exit 1）。
+	if code, _, _ := runCLI(t, "", "ls"); code == 0 {
+		t.Fatal("ls 依赖存储，不该在存储不可用时 exit 0")
+	}
+}
+
+// add/edit/rm 的 JSON 用 action 区分（此前新建与更新完全同形）。
+func TestMutationJSONCarriesAction(t *testing.T) {
+	_, _ = setupRepo(t)
+	code, out, _ := runCLI(t, "", "add", "--title", "条目", "--when", "触发", "--json", "正文")
+	if code != 0 {
+		t.Fatalf("add --json 失败: %d %s", code, out)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("add --json 不是合法 JSON: %v\n%s", err, out)
+	}
+	if m["action"] != "add" {
+		t.Fatalf("add 的 action 应为 add: %v", m)
+	}
+	etag, _ := m["etag"].(string)
+	code, out, _ = runCLI(t, "", "edit", "条目", "--etag", etag, "--json", "新正文")
+	if code != 0 {
+		t.Fatalf("edit --json 失败: %d %s", code, out)
+	}
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("edit --json 不是合法 JSON: %v\n%s", err, out)
+	}
+	if m["action"] != "edit" {
+		t.Fatalf("edit 的 action 应为 edit: %v", m)
+	}
+	etag, _ = m["etag"].(string)
+	code, out, _ = runCLI(t, "", "rm", "条目", "--etag", etag, "--json")
+	if code != 0 {
+		t.Fatalf("rm --json 失败: %d %s", code, out)
+	}
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("rm --json 不是合法 JSON: %v\n%s", err, out)
+	}
+	if m["action"] != "rm" {
+		t.Fatalf("rm 的 action 应为 rm: %v", m)
 	}
 }

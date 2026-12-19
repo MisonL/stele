@@ -134,7 +134,7 @@ type Result struct {
 	Backup    string       `json:"backup,omitempty"`
 	Warnings  []string     `json:"warnings,omitempty"`
 	Links     []LinkReport `json:"links"`
-	DryRun    bool         `json:"dryRun"`
+	DryRun    bool         `json:"dry_run"`
 	Message   string       `json:"message"`
 }
 

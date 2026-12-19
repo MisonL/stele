@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Fixed
+- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
+  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
+- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
+  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
+- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
+  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
+  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
+  拒绝 `--scope all`（写必须落到一个具体作用域）。
+- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
+  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
+  存储（其余命令照旧在存储不可用时报错）。
+- `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
+  `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case，写操作的 JSON
+  增加 `action` 字段（`add`/`edit`/`rm`）。
+
 ## [0.5.2] - 2026-12-19
 
 ### Fixed

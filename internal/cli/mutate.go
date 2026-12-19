@@ -13,6 +13,8 @@ import (
 
 // mutationJSON 是 add/edit/rm 的 JSON 形态。
 type mutationJSON struct {
+	// Action 区分 add / edit / rm：此前三者的 JSON 同形（新建与更新只能靠猜）。
+	Action  string `json:"action"`
 	Scope   string `json:"scope"`
 	ID      string `json:"id"`
 	File    string `json:"file"`
@@ -21,8 +23,9 @@ type mutationJSON struct {
 	Deleted bool   `json:"deleted,omitempty"`
 }
 
-func newMutationJSON(sc *store.Scope, res *store.Result, deleted bool) mutationJSON {
+func newMutationJSON(action string, sc *store.Scope, res *store.Result, deleted bool) mutationJSON {
 	return mutationJSON{
+		Action:  action,
 		Scope:   string(sc.Kind),
 		ID:      idOf(res.File),
 		File:    res.File,
@@ -86,7 +89,7 @@ func (c *ctx) runAdd(argv []string) int {
 		return c.mutationFailure(sc, "", "", err)
 	}
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON(sc, res, false))
+		return c.writeJSON(newMutationJSON("add", sc, res, false))
 	}
 	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, res.File, res.ETag)
 	c.noteCrossScopeTwin(sc, res.File)
@@ -170,7 +173,7 @@ func (c *ctx) runEdit(argv []string) int {
 		return c.mutationFailure(sc, id, req.ETag, err)
 	}
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON(sc, res, false))
+		return c.writeJSON(newMutationJSON("edit", sc, res, false))
 	}
 	if res.Renamed {
 		fmt.Fprintf(c.out, "已重命名为 %s/%s（etag %s，旧文件已删除）\n", sc.Kind, res.File, res.ETag)
@@ -198,7 +201,7 @@ func (c *ctx) runRm(argv []string) int {
 		return c.mutationFailure(sc, id, etag, err)
 	}
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON(sc, res, true))
+		return c.writeJSON(newMutationJSON("rm", sc, res, true))
 	}
 	fmt.Fprintf(c.out, "已删除 %s/%s\n", sc.Kind, res.File)
 	return 0
@@ -223,7 +226,18 @@ func (c *ctx) allScopes() []*store.Scope {
 func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, string, string, int) {
 	wantScope, file := parseRef(raw)
 
-	if wantScope != "" && scopeSet && scopeFlag != wantScope && scopeFlag != "project" {
+	// id 不合法（空、含路径分隔符、保留名、非 .md）是用法错误，不是「记忆不存在」。
+	if err := store.ValidateReadName(fileNameOf(file)); err != nil {
+		return nil, "", "", c.usage("ID 不合法: %v", err)
+	}
+	// --scope all 在写路径上没有意义：写必须落到一个具体作用域。
+	// 以前它被当成「没写」，于是悄悄退化成自动定位——与 add --scope all 被拒不一致。
+	if scopeSet && scopeFlag == "all" {
+		return nil, "", "", c.usage("写操作必须指定 project 或 global（--scope all 只用于读）")
+	}
+	// 两个方向都要拦：以前只拦 --scope global + project/，反方向的
+	// --scope project global/ 会被静默写成 global。
+	if wantScope != "" && wantScope != "all" && scopeSet && scopeFlag != wantScope {
 		return nil, "", "", c.usage("--scope %s 与 id 里的 %s/ 冲突", scopeFlag, wantScope)
 	}
 

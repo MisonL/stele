@@ -52,8 +52,17 @@ func (c *ctx) runCat(argv []string) int {
 
 	hits := make([]found, 0, len(p.pos))
 	missing := make([]string, 0)
+	flagScope := p.str("scope", "all")
 	for _, arg := range p.pos {
 		wantScope, file := parseRef(arg)
+		// ID 不合法是用法错误（2）：拼路径的输入、空串都不该报「记忆不存在」（1）。
+		if err := store.ValidateReadName(fileNameOf(file)); err != nil {
+			return c.usage("ID 不合法: %v", err)
+		}
+		// --scope 与 id 前缀矛盾时是用法错误，不是「作用域不可用」的运行时失败。
+		if wantScope != "" && wantScope != "all" && p.has("scope") && flagScope != "all" && flagScope != wantScope {
+			return c.usage("--scope %s 与 id 里的 %s/ 冲突", flagScope, wantScope)
+		}
 		use, code := c.pickReadScopes(scopes, wantScope)
 		if code != 0 {
 			return code
@@ -182,7 +191,8 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 	}
 	fmt.Fprintf(c.errw, "读其中一条: %s stele cat %s\n", "", qual[0])
 	fmt.Fprintf(c.errw, "两条都要看:   stele cat %s\n", strings.Join(qual, " "))
-	return 1
+	// ADR 0005：跨作用域歧义需要显式指定作用域，属用法错误（2），不是运行时失败。
+	return ExitUsage
 }
 
 func listFiles(scopes []*store.Scope) string {

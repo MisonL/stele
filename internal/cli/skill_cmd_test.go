@@ -120,3 +120,22 @@ func TestSkillStatusWhenMissing(t *testing.T) {
 		t.Fatal("未安装时不该报 present")
 	}
 }
+
+// --json 的字段命名统一 snake_case：skill 曾用 dryRun，sync 用 dry_run。
+func TestSkillJSONUsesSnakeCase(t *testing.T) {
+	_, _, _ = skillEnv(t)
+	code, out, errOut := runCLI(t, "", "skill", "install", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("skill install --dry-run --json 失败: %d %s", code, errOut)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("不是合法 JSON: %v\n%s", err, out)
+	}
+	if _, ok := raw["dry_run"]; !ok {
+		t.Fatalf("JSON 应含 dry_run（snake_case）:\n%s", out)
+	}
+	if _, ok := raw["dryRun"]; ok {
+		t.Fatalf("JSON 不应再出现 dryRun（已统一成 dry_run）:\n%s", out)
+	}
+}

@@ -163,6 +163,11 @@ func (sc *Scope) readEntry(file string) (*Entry, error) {
 	}, nil
 }
 
+// ValidateReadName 供 CLI 在拼出「记忆不存在」之前把非法 id 判成用法错误（exit 2）。
+// 读路径的校验比写路径松（手写文件的名字可能不合 slug），但非法名字必须是用法
+// 错误而不是「不存在」。
+func ValidateReadName(name string) error { return validateReadName(name) }
+
 // validateReadName 只要求「单段 + .md 后缀」。手写文件的名字可能不合 slug 规范，
 // 但它们也是记忆，读得出来比读不出来重要；不规范由 doctor 报告。
 func validateReadName(name string) error {

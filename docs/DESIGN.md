@@ -98,6 +98,8 @@ stele version
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
 - 全部支持 `--json`：`ls`/`cat`/`find` 返回数组，`doctor` 返回对象。退出码与文本模式
   一致（`doctor --json` 检出阻断问题时也是 1，`ok` 字段只是给程序看的同一份判断）。
+- `--json` 的字段名统一 snake_case（`dry_run`，不是 `dryRun`）；写操作的 JSON 带
+  `action`（`add`/`edit`/`rm`），消费方不必靠字段组合去猜是新建还是更新。
 
 ## 5. 作用域模型：同名即歧义
 
