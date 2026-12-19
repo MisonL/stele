@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- 规则段在 Windows 上混进 CRLF，破坏「幂等安装」与「逐字节还原」两条不变量：
+  Windows 检出时 `core.autocrlf=true` 把内嵌的 `AGENTS.md.block` 变成 CRLF，
+  `go:embed` 原样嵌进二进制。现在 `.gitattributes` 强制检出为 LF，
+  `DefaultBlock()` 归一化内嵌块，`Patch()` 按主档的换行风格（LF/CRLF）
+  写入规则段与分隔空行——CRLF 主档卸载后同样逐字节还原。新增四条 CRLF 测试
+  （故障注入时变红）。CI 的 windows job 现在跑全量单元测试，
+  Unix 专属的 0600/0700 权限断言在 Windows 上显式跳过（Go 的 chmod 只映射只读位）。
+
 ## [0.4.3] - 2026-12-18
 
 ### Fixed

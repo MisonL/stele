@@ -30,9 +30,32 @@ const (
 //go:embed AGENTS.md.block
 var defaultBlock string
 
-// DefaultBlock 返回内嵌的规则段内容（不含尾部换行）。
+// DefaultBlock 返回内嵌的规则段内容（不含尾部换行，且统一成 LF）。
+//
+// 统一换行是必要的：go:embed 嵌的是检出后的工作树文件，Windows 上
+// core.autocrlf=true 会把 .block 变成 CRLF。带着 CRLF 插进用户的 LF 主档，
+// 第二次安装就会因为换行差异判定「内容不同」而重复改写，逐字节还原也失效。
 func DefaultBlock() string {
-	return strings.TrimRight(defaultBlock, "\n")
+	return normalizeEOL(defaultBlock, "\n")
+}
+
+// dominantEOL 返回文本的主流行终止符：出现过 CRLF 就按 CRLF，否则 LF。
+func dominantEOL(text string) string {
+	if strings.Contains(text, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// normalizeEOL 把 CRLF / 裸 CR 统一成 LF、去掉尾部换行，再转换成目标 eol。
+func normalizeEOL(s, eol string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimRight(s, "\n")
+	if eol == "\r\n" {
+		return strings.ReplaceAll(s, "\n", "\r\n")
+	}
+	return s
 }
 
 // ErrBadBlock 表示规则块自身缺少标记——宁可不写，也不要写出无法再识别的段。
@@ -62,7 +85,10 @@ type Result struct {
 //
 // 纯函数，不碰磁盘——这样往返性和边界情况都能直接测。文件级操作见 Apply。
 func Patch(text, block string, remove bool) (out string, action Action, changed bool, err error) {
-	block = strings.TrimRight(block, "\n")
+	// 规则段跟主档的换行风格走：CRLF 主档插进去还是 CRLF，LF 主档还是 LF。
+	// 混排会让「再装一次」被判成有改动，也会让卸载后的还原对不上字节。
+	eol := dominantEOL(text)
+	block = normalizeEOL(block, eol)
 	if !remove && (!strings.Contains(block, StartMarker) || !strings.Contains(block, EndMarker)) {
 		return "", "", false, fmt.Errorf("%w: %s / %s", ErrBadBlock, StartMarker, EndMarker)
 	}
@@ -87,13 +113,13 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 			// 分隔空行只在两侧都有内容时才补：
 			// 规则段在文件末尾时，尾段为空就不该凭空多出换行——
 			// fuzz 用循环不变量（remove→insert→remove == remove）抓到的就是这个。
-			headTrimmed := strings.TrimRight(head, "\n")
-			tailTrimmed := strings.TrimLeft(tail, "\n")
+			headTrimmed := strings.TrimRight(head, "\r\n")
+			tailTrimmed := strings.TrimLeft(tail, "\r\n")
 			var newText string
 			switch {
 			case strings.TrimSpace(headTrimmed) != "" && strings.TrimSpace(tailTrimmed) != "":
 				// 两侧都有内容：补一个分隔空行。
-				newText = headTrimmed + "\n\n" + tailTrimmed
+				newText = headTrimmed + eol + eol + tailTrimmed
 			case head != "" && strings.TrimSpace(head) == "":
 				// head 只有空白：插入时保留了它，移除也原样保留。
 				newText = head + tailTrimmed
@@ -141,25 +167,25 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 			// head 为空或纯空白：原样保留（"\n## 标题" 与 "## 标题" 的差别
 			// 在移除时无法复原，所以插入时也不能动它）。
 			sep1 = head
-		case strings.HasSuffix(head, "\n\n"):
+		case strings.HasSuffix(head, eol+eol):
 			sep1 = ""
-		case strings.HasSuffix(head, "\n"):
-			sep1 = "\n"
+		case strings.HasSuffix(head, eol):
+			sep1 = eol
 		default:
 			// head 不以换行结尾（EOF 无换行）。
-			sep1 = "\n\n"
+			sep1 = eol + eol
 		}
 
 		var sep2 string
 		switch {
 		case tail == "":
-			sep2 = "\n" // 让文件以换行结尾
-		case strings.HasPrefix(tail, "\n\n"):
+			sep2 = eol // 让文件以换行结尾
+		case strings.HasPrefix(tail, eol+eol):
 			sep2 = ""
-		case strings.HasPrefix(tail, "\n"):
-			sep2 = "\n"
+		case strings.HasPrefix(tail, eol):
+			sep2 = eol
 		default:
-			sep2 = "\n\n"
+			sep2 = eol + eol
 		}
 
 		return head + sep1 + block + sep2 + tail, ActionInserted, true, nil

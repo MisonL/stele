@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -289,6 +290,9 @@ func TestScopeRootSymlinkAllowedFileSymlinkRejected(t *testing.T) {
 }
 
 func TestFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 没有 POSIX 权限位：Go 的 chmod 只映射只读属性，权限断言只在 unix 上成立")
+	}
 	sc := newTestScope(t)
 	res, err := sc.Add(sampleAdd())
 	if err != nil {

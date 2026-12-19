@@ -3,6 +3,7 @@ package rules
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -149,6 +150,9 @@ func TestApplyBackupIsMadeOnceAndRestoreIsExact(t *testing.T) {
 }
 
 func TestApplyKeepsFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 没有 POSIX 权限位：Go 的 chmod 只映射只读属性，权限断言只在 unix 上成立")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "AGENTS.md")
 	if err := os.WriteFile(path, []byte(sampleDoc), 0o640); err != nil {
@@ -445,5 +449,88 @@ func TestApplyRefusesWhenBackupUnreadable(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	if string(got) != sampleDoc {
 		t.Fatal("主档不该被改写")
+	}
+}
+
+// 规则块的换行必须跟主档一致：块带 CRLF、主档是 LF 时，
+// 不能把 CRLF 混着插进去（那会让「再装一次」变成有改动）。
+func TestPatchNormalizesCRLFBlock(t *testing.T) {
+	lfBlock := DefaultBlock()
+	crlfBlock := strings.ReplaceAll(lfBlock, "\n", "\r\n")
+	outLF, _, _, err := Patch(sampleDoc, lfBlock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outCRLF, _, _, err := Patch(sampleDoc, crlfBlock, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outCRLF != outLF {
+		t.Fatalf("CRLF 块与 LF 块的结果应一致：\n%q\n%q", outLF, outCRLF)
+	}
+	if strings.Contains(outCRLF, "\r") {
+		t.Fatalf("LF 主档里混进了 CR: %q", outCRLF)
+	}
+}
+
+// CRLF 主档：插进去的段也是 CRLF，卸载后逐字节回到原样。
+func TestPatchCRLFDocumentKeepsCRLF(t *testing.T) {
+	crlfDoc := strings.ReplaceAll(sampleDoc, "\n", "\r\n")
+	out, action, _, err := Patch(crlfDoc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionInserted {
+		t.Fatalf("应报告 inserted，实际 %s", action)
+	}
+	if strings.Contains(out, "\n") && strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") {
+		t.Fatalf("CRLF 主档里混进了裸 LF: %q", out)
+	}
+	back, action, _, err := Patch(out, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionRemoved {
+		t.Fatalf("应报告 removed，实际 %s", action)
+	}
+	if back != crlfDoc {
+		t.Fatalf("卸载后没逐字节还原:\n原: %q\n回: %q", crlfDoc, back)
+	}
+}
+
+// 内嵌块可能被检出成 CRLF（Windows 的 autocrlf）：DefaultBlock 必须归一化。
+func TestDefaultBlockNormalizesEmbeddedEOL(t *testing.T) {
+	orig := defaultBlock
+	t.Cleanup(func() { defaultBlock = orig })
+	defaultBlock = strings.ReplaceAll(orig, "\n", "\r\n")
+	got := DefaultBlock()
+	if strings.Contains(got, "\r") {
+		t.Fatalf("DefaultBlock 里还有 CR: %q", got)
+	}
+	if got != strings.TrimRight(strings.ReplaceAll(orig, "\r\n", "\n"), "\n") {
+		t.Fatalf("归一化后的块与 LF 版不一致:\n%q", got)
+	}
+}
+
+// 文件级往返：CRLF 主档装完卸完，逐字节回到原样。
+func TestApplyCRLFFileRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	crlfDoc := strings.ReplaceAll(sampleDoc, "\n", "\r\n")
+	if err := os.WriteFile(path, []byte(crlfDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != crlfDoc {
+		t.Fatalf("CRLF 主档往返后不一致:\n原: %q\n回: %q", crlfDoc, string(got))
 	}
 }

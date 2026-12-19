@@ -1,0 +1,7 @@
+# 检出一律保持 LF。
+#
+# 这不是格式洁癖：internal/rules/AGENTS.md.block 通过 go:embed 进二进制，
+# Windows 上 git 的 core.autocrlf=true 会把它检出成 CRLF，嵌进去的规则段
+# 因此带 CRLF——插入用户主档后与文件原有换行混排，幂等性与逐字节还原
+# 两条不变量同时失效（CI 的 windows runner 实测抓到）。
+* text=auto eol=lf
