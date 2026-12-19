@@ -131,6 +131,7 @@ STELE_SKILL_DIR="$SKILL_DIR" STELE_CLAUDE_SKILLS="$SKILL_HOME/claude" \
   || die "skill 卸载失败"
 [ ! -e "$SKILL_DIR/SKILL.md" ] || die "卸载后 SKILL.md 还在"
 [ ! -e "$SKILL_HOME/claude/stele" ] || die "卸载后 claude 软链还在"
+[ ! -L "$SKILL_HOME/claude/stele" ] || die "卸载后 claude 软链还在（悬挂软链 -e 查不出来）"
 printf '  装 / 幂等 / 状态 / 卸载 通过\n'
 
 printf '\n全部通过\n'

@@ -541,3 +541,170 @@ func TestDefaultLayoutRejectsRelativePaths(t *testing.T) {
 		t.Fatalf("~ 应展开成家目录，实际 %s", l.Canonical)
 	}
 }
+
+// v0.4.4 的 install.sh 只拷 SKILL.md、不写标记，而内容与内嵌版逐字节相同：
+// install 报 unchanged 时也必须把标记补上，否则卸载永远认不出它。
+func TestInstallAddsMarkerWhenContentAlreadyCurrent(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	if err := os.WriteFile(path, []byte(Content()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hasMarker(l.Canonical) {
+		t.Fatal("前置条件：这里不该有标记")
+	}
+	res, err := Install(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "unchanged" {
+		t.Fatalf("内容一致应报 unchanged，实际 %s", res.Action)
+	}
+	if !hasMarker(l.Canonical) {
+		t.Fatal("unchanged 时也要补标记（否则老机器卸载不掉）")
+	}
+	// 补上标记之后卸载应当认得它。
+	res, err = Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "removed" {
+		t.Fatalf("补标记后应能卸载，实际 %s", res.Action)
+	}
+}
+
+// 复制目录里被用户改过的 SKILL.md：卸载不能删、升级前要先备份。
+func TestCopyDirModifiedContentIsKeptAndBackedUp(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	edited := Content() + "\n## 我加的备注\n别删\n"
+	if err := os.WriteFile(filepath.Join(link, FileName), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 卸载：被改过 → 保留并说明
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rep := range res.Links {
+		if rep.Path == link && rep.Action != "skipped" {
+			t.Fatalf("复制目录里被改过的文件应保留，实际 %s", rep.Action)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(link, FileName)); string(got) != edited {
+		t.Fatal("用户改过的复制文件被删了")
+	}
+
+	// 升级：先备份再覆盖
+	res, err = Install(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(link, backupName)
+	got, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatalf("升级复制目录前应留备份: %v", err)
+	}
+	if string(got) != edited {
+		t.Fatalf("备份里应是用户改过的内容，实际 %q", got)
+	}
+	found := false
+	for _, rep := range res.Links {
+		if rep.Path == link && rep.Action == "updated" {
+			found = true
+			if !strings.Contains(rep.Detail, "备份") {
+				t.Fatalf("升级时要说清备份到哪了: %q", rep.Detail)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("应报告复制目录被更新，实际 %+v", res.Links)
+	}
+}
+
+// 复制目录「正常卸载成功」这条路径也要有测试（评审的 M9 变异能存活）。
+func TestUninstallRemovesManagedCopyDir(t *testing.T) {
+	l := testLayout(t)
+	l.symlink = failingSymlink(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(l.Harnesses[0], DirName)
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, rep := range res.Links {
+		if rep.Path == link {
+			found = true
+			if rep.Action != "removed" {
+				t.Fatalf("复制目录应被移除，实际 %s（%s）", rep.Action, rep.Detail)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("报告里没有那个复制目录: %+v", res.Links)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("复制目录没删掉")
+	}
+}
+
+// 软链建不了、复制也建不了时，错误里要带真实原因（不能是 <nil>）。
+func TestLinkOrCopyErrorKeepsReason(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "readonly")
+	mustMkdir(t, parent)
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Skipf("改不了目录权限: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	link := filepath.Join(parent, "stele")
+	_, _, err := linkOrCopy(filepath.Join(root, "canon"), link, func(_, _ string) error {
+		return &os.LinkError{Op: "symlink", Err: os.ErrPermission}
+	})
+	if err == nil {
+		t.Skip("以 root 运行时权限拦不住（此处跳过）")
+	}
+	if strings.Contains(err.Error(), "<nil>") {
+		t.Fatalf("错误信息里是 <nil>：%v", err)
+	}
+	if !strings.Contains(err.Error(), "软链不可用") {
+		t.Fatalf("错误应说明软链不可用：%v", err)
+	}
+}
+
+// 软链指向规范目录，但规范目录里已经没有 SKILL.md：status 要报悬空，不是 unchanged。
+func TestStatusReportsDanglingSymlink(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(l.Canonical, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Status(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Present {
+		t.Fatal("规范文件删了就不该报 present")
+	}
+	for _, rep := range st.Links {
+		if rep.Path == filepath.Join(l.Harnesses[0], DirName) {
+			if rep.Action != "skipped" || !strings.Contains(rep.Detail, "没有 SKILL.md") {
+				t.Fatalf("悬空软链应报出来，实际 %s（%s）", rep.Action, rep.Detail)
+			}
+		}
+	}
+}

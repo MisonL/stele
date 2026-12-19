@@ -53,9 +53,9 @@ stele version && stele doctor && stele ls
 
 skill 的内容随二进制内嵌：`stele skill install` 把 `SKILL.md` 放到
 `~/.agents/skills/stele/`，并给已存在的 `~/.claude/skills`、`~/.codex/skills`
-建软链（Windows 上没有软链权限时退化为复制一份）。覆盖旧内容前会先留一份
-`SKILL.md.bak-stele`；`uninstall` 只删自己写下的东西，用户改过的、没标记的、
-指向别处的软链都保留并说明。`status` 只读报告装没装、是不是当前版本。
+建软链（Windows 上没有软链权限时退化为复制一份）。覆盖不是 stele 写的内容前会先留一份隐藏备份
+`.stele-backup`；`uninstall` 只删自己写下的东西（标记 + 内容哈希对得上才删），
+用户改过的、没标记的、指向别处的软链都保留并说明。`status` 只读报告装没装、是不是当前版本。
 
 或者从源码构建（要 Go 1.25+）：
 

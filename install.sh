@@ -54,17 +54,15 @@ rules_target() {
   return 1
 }
 
-# 卸载时优先用仓库里构建好的二进制：它和这份脚本是同一版本。机器上装着的
-# 可能是个没有 skill 子命令的旧版——用它会中途 exit 2，规则段删了、skill 没删。
+# 卸载时挑一个**真的支持 skill 子命令**的二进制：仓库里可能留着旧构建，
+# 机器上装的也可能太老。按候选逐个探测（skill status 只读；不支持时 exit 2）。
 uninstall_target() {
-  if [ -x "$HERE/stele" ]; then
-    echo "$HERE/stele"
-    return 0
-  fi
-  if [ -x "$BIN_DIR/stele" ]; then
-    echo "$BIN_DIR/stele"
-    return 0
-  fi
+  for cand in "$HERE/stele" "$BIN_DIR/stele"; do
+    if [ -x "$cand" ] && "$cand" skill status > /dev/null 2>&1; then
+      echo "$cand"
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -79,16 +77,12 @@ if [ "$UNINSTALL" -eq 1 ]; then
   fi
   say "- 移除 skill 与各 harness 的接入口"
   if RB=$(uninstall_target); then
-    # 旧版本二进制没有 skill 子命令：说清楚并继续收尾，不能让 set -e 带走脚本。
-    if ! run "$RB" skill uninstall; then
-      say "  这个 stele 二进制没有 skill 子命令（版本太老），请手动删除："
-      say "    $SKILL_DIR/SKILL.md"
-      say "    $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
-    fi
+    run "$RB" skill uninstall
   else
-    # 二进制已经不在了（用户先删了程序再卸载配置）：只能提示手工清理。
-    say "  找不到 stele 二进制，请手动删除 $SKILL_DIR 以及"
-    say "  $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
+    # 没有支持 skill 子命令的二进制（用户先删了程序，或装的是太老的版本）：
+    # 只能提示手工清理。
+    say "  找不到支持 skill 子命令的 stele 二进制，请手动删除 $SKILL_DIR/SKILL.md"
+    say "  以及 $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
   fi
   say "- 保留：$BIN_DIR/stele 与 ~/.stele（记忆在里面，需要彻底清理时手动删）"
   exit 0
@@ -110,9 +104,10 @@ run install -m 0755 "$HERE/stele" "$BIN_DIR/stele"
 
 say "- 安装 skill 到 $SKILL_DIR 并接进各 harness（存在才接）"
 if [ "$DRY" -eq 1 ]; then
-  # dry-run 不要求二进制就位：全新 checkout 上也要能跑；有二进制就让它自己报计划。
+  # dry-run 不要求二进制就位：全新 checkout 上也要能跑。
+  # 有二进制就直接让它报计划（--dry-run 只读不写；不能套 run——run 在 dry-run 下只回显）。
   if RB=$(rules_target); then
-    run "$RB" skill install --dry-run
+    "$RB" skill install --dry-run || say "  （skill 计划生成失败，跳过）"
   else
     say "  [dry-run] stele skill install"
   fi

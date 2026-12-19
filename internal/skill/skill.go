@@ -41,8 +41,10 @@ const FileName = "SKILL.md"
 // 「被改过」；以及 Windows 上软链不可用时复制出来的目录归谁所有。
 const markerName = ".stele-managed"
 
-// backupName 是覆盖前留下的备份（只留第一次），用户改过的内容不会丢。
-const backupName = "SKILL.md.bak-stele"
+// backupName 是覆盖前留下的备份（隐藏名：skill 目录里的 .md 会被 harness 扫到）。
+// 每次覆盖「不是我们写的内容」时都会刷新它——留最新的一份，才不会在用户
+// 第二次修改后把内容弄丢。
+const backupName = ".stele-backup"
 
 // Layout 是 skill 的落点。
 type Layout struct {
@@ -86,7 +88,12 @@ func DefaultLayout() (Layout, error) {
 		if !filepath.IsAbs(raw) {
 			return "", fmt.Errorf("%s 必须是绝对路径（当前值 %q 会按当前工作目录解释）", env, raw)
 		}
-		return filepath.Clean(raw), nil
+		clean := filepath.Clean(raw)
+		// ~/ 展开成家目录本身这种写法会把 SKILL.md 写到家目录根下：拦掉。
+		if clean == string(filepath.Separator) || clean == filepath.Clean(home) {
+			return "", fmt.Errorf("%s 不能是根目录或家目录本身（当前值 %q）", env, raw)
+		}
+		return clean, nil
 	}
 	canonical, err := pick("STELE_SKILL_DIR", filepath.Join(home, ".agents", "skills", DirName))
 	if err != nil {
@@ -141,48 +148,16 @@ type StatusResult struct {
 // 会先留一份备份（只留第一次），用户手改过的内容不会凭空消失。
 // harness 侧：不指向规范目录的软链、没带标记的真实目录，一律不动。
 func Install(l Layout, dryRun bool) (Result, error) {
-	res := Result{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName), DryRun: dryRun}
+	res := Result{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName),
+		DryRun: dryRun, Links: []LinkReport{}}
 
-	old, err := os.ReadFile(res.File)
-	switch {
-	case os.IsNotExist(err):
-		res.Action = "installed"
-	case err != nil:
-		return res, fmt.Errorf("读取 %s 失败: %w", res.File, err)
-	case string(old) == content:
-		res.Action = "unchanged"
-	default:
-		res.Action = "updated"
+	outcome, err := writeSkill(l.Canonical, dryRun)
+	if err != nil {
+		return res, err
 	}
-	if res.Action == "updated" {
-		// 覆盖的是一份不一样的内容：可能是旧版，也可能是用户改过的。
-		// 先备份，备份只留第一次（和规则段的 .bak-stele 同一个约定）。
-		backup := filepath.Join(l.Canonical, backupName)
-		if _, err := os.Stat(backup); os.IsNotExist(err) && !dryRun {
-			if mkErr := os.MkdirAll(l.Canonical, 0o755); mkErr == nil {
-				if wErr := writeFile(backup, old, 0o644); wErr == nil {
-					res.Backup = backup
-					res.Warnings = append(res.Warnings,
-						fmt.Sprintf("原内容与当前版本不同，已备份到 %s", backup))
-				}
-			}
-		}
-		if res.Backup == "" {
-			res.Warnings = append(res.Warnings,
-				"原内容与当前版本不同，覆盖前没能备份（备份已存在或写入失败）")
-		}
-	}
-	if res.Action != "unchanged" && !dryRun {
-		if err := os.MkdirAll(l.Canonical, 0o755); err != nil {
-			return res, fmt.Errorf("创建 %s 失败: %w", l.Canonical, err)
-		}
-		if err := writeFile(res.File, []byte(content), 0o644); err != nil {
-			return res, fmt.Errorf("写入 %s 失败: %w", res.File, err)
-		}
-		if err := writeFile(filepath.Join(l.Canonical, markerName), []byte(hashOf(content)), 0o644); err != nil {
-			return res, fmt.Errorf("写入 %s 标记失败: %w", l.Canonical, err)
-		}
-	}
+	res.Action = outcome.action
+	res.Backup = outcome.backup
+	res.Warnings = append(res.Warnings, outcome.warnings...)
 
 	for _, dir := range l.Harnesses {
 		rep, err := installLink(l, dir, dryRun)
@@ -202,7 +177,8 @@ func Install(l Layout, dryRun bool) (Result, error) {
 //   - 标记在、哈希对不上 → 用户改过，保留并说明。
 //   - 没有标记 → 不是我们装的，保留并说明。
 func Uninstall(l Layout, dryRun bool) (Result, error) {
-	res := Result{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName), DryRun: dryRun}
+	res := Result{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName),
+		DryRun: dryRun, Links: []LinkReport{}}
 
 	old, err := os.ReadFile(res.File)
 	switch {
@@ -221,9 +197,14 @@ func Uninstall(l Layout, dryRun bool) (Result, error) {
 				}
 				_ = os.Remove(filepath.Join(l.Canonical, markerName))
 				// 目录里还有别的东西就留着，并说出来。
-				if left := dirExtras(l.Canonical); len(left) > 0 {
+				left, derr := dirExtras(l.Canonical)
+				if derr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%v", derr))
+				}
+				if len(left) > 0 {
 					res.Warnings = append(res.Warnings,
-						fmt.Sprintf("目录保留：%s 里还有 %d 个非 stele 文件", l.Canonical, len(left)))
+						fmt.Sprintf("目录保留：%s 里还有 %s（请自行处理）",
+							l.Canonical, strings.Join(left, "、")))
 				} else if !isSymlink(l.Canonical) {
 					if err := os.Remove(l.Canonical); err != nil && !os.IsNotExist(err) {
 						res.Warnings = append(res.Warnings,
@@ -255,7 +236,8 @@ func Uninstall(l Layout, dryRun bool) (Result, error) {
 
 // Status 报告落点状态，不写任何东西。
 func Status(l Layout) (StatusResult, error) {
-	st := StatusResult{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName)}
+	st := StatusResult{Canonical: l.Canonical, File: filepath.Join(l.Canonical, FileName),
+		Links: []LinkReport{}}
 	old, err := os.ReadFile(st.File)
 	switch {
 	case os.IsNotExist(err):
@@ -268,8 +250,11 @@ func Status(l Layout) (StatusResult, error) {
 		owned, why := ownership(l.Canonical, old)
 		st.Owned = owned
 		switch {
-		case st.Current:
+		case st.Current && owned:
 			st.Message = "skill 已安装，内容与当前版本一致"
+		case st.Current:
+			st.Message = "skill 已安装且内容与当前版本一致，但没有 stele 的标记；" +
+				"跑一次 stele skill install 补上，否则 stele skill uninstall 认不出它"
 		case owned:
 			st.Message = "skill 已安装，是旧版本（stele 装的），跑一次 stele skill install 即可升级"
 		case why == "modified":
@@ -286,6 +271,67 @@ func Status(l Layout) (StatusResult, error) {
 		st.Links = append(st.Links, rep)
 	}
 	return st, nil
+}
+
+// writeOutcome 是一次「把内嵌内容写进某目录」的结果。
+type writeOutcome struct {
+	action   string // installed | updated | unchanged
+	backup   string
+	warnings []string
+}
+
+// writeSkill 把内嵌的 SKILL.md 写进 dir，并保证标记与内容对齐。
+//
+// 三条规则：
+//   - 内容已经是最新的 → 不动 SKILL.md，但标记照旧补齐：老版本 install.sh 装出来的
+//     机器没有标记，不补上，卸载就认不出这是我们写的文件（v0.4.4 升上来的每台都中招）。
+//   - 标记哈希对得上当前文件 → 是我们上次写的（可能是旧版）→ 直接升级。
+//   - 对不上或没标记 → 可能是用户改过，也可能是老版本装的 → 先备份再覆盖。
+func writeSkill(dir string, dryRun bool) (writeOutcome, error) {
+	out := writeOutcome{}
+	file := filepath.Join(dir, FileName)
+	cur, err := os.ReadFile(file)
+	switch {
+	case os.IsNotExist(err):
+		out.action = "installed"
+	case err != nil:
+		return out, fmt.Errorf("读取 %s 失败: %w", file, err)
+	case string(cur) == content:
+		out.action = "unchanged"
+	default:
+		out.action = "updated"
+	}
+
+	if out.action == "updated" {
+		owned, _ := ownership(dir, cur)
+		if !owned {
+			out.backup = filepath.Join(dir, backupName)
+			if dryRun {
+				out.warnings = append(out.warnings,
+					fmt.Sprintf("原内容不是 stele 写的：将备份到 %s 后覆盖", out.backup))
+			} else if werr := writeFile(out.backup, cur, 0o644); werr != nil {
+				return out, fmt.Errorf("备份 %s 失败: %w", out.backup, werr)
+			} else {
+				out.warnings = append(out.warnings,
+					fmt.Sprintf("原内容不是 stele 写的，已备份到 %s", out.backup))
+			}
+		}
+	}
+	if dryRun {
+		return out, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return out, fmt.Errorf("创建 %s 失败: %w", dir, err)
+	}
+	if out.action != "unchanged" {
+		if err := writeFile(file, []byte(content), 0o644); err != nil {
+			return out, fmt.Errorf("写入 %s 失败: %w", file, err)
+		}
+	}
+	if err := writeFile(filepath.Join(dir, markerName), []byte(hashOf(content)), 0o644); err != nil {
+		return out, fmt.Errorf("写入 %s 标记失败: %w", dir, err)
+	}
+	return out, nil
 }
 
 // ownership 判断目录是不是 stele 管的、以及文件有没有被改过。
@@ -359,20 +405,15 @@ func installLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 			rep.Detail = "已存在同名真实目录，不是 stele 装的，未改动"
 			return rep, nil
 		}
-		cur, err := os.ReadFile(filepath.Join(rep.Path, FileName))
-		if err == nil && string(cur) == content {
-			rep.Action, rep.Mode = "unchanged", "copy"
-			return rep, nil
+		// 带标记的目录归我们管，但里面的文件可能被用户改过：
+		// 交给 writeSkill 统一判定（不是我们写的内容就先备份再覆盖）。
+		outcome, err := writeSkill(rep.Path, dryRun)
+		if err != nil {
+			return rep, err
 		}
-		rep.Action, rep.Mode = "updated", "copy"
-		if dryRun {
-			return rep, nil
-		}
-		if err := writeFile(filepath.Join(rep.Path, FileName), []byte(content), 0o644); err != nil {
-			return rep, fmt.Errorf("升级复制目录 %s 失败: %w", rep.Path, err)
-		}
-		if err := writeFile(filepath.Join(rep.Path, markerName), []byte(hashOf(content)), 0o644); err != nil {
-			return rep, fmt.Errorf("写入 %s 标记失败: %w", rep.Path, err)
+		rep.Action, rep.Mode = outcome.action, "copy"
+		if outcome.backup != "" {
+			rep.Detail = fmt.Sprintf("原内容不是 stele 写的，已备份到 %s", outcome.backup)
 		}
 		return rep, nil
 	}
@@ -434,13 +475,27 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 		}
 		return rep, nil
 	default:
-		if !hasMarker(rep.Path) {
+		cur, rerr := os.ReadFile(filepath.Join(rep.Path, FileName))
+		owned, why := ownership(rep.Path, cur)
+		switch {
+		case rerr != nil && !os.IsNotExist(rerr):
+			return rep, fmt.Errorf("读取 %s 失败: %w", filepath.Join(rep.Path, FileName), rerr)
+		case !owned && why == "foreign":
 			rep.Action = "skipped"
 			rep.Detail = "真实目录不是 stele 复制的，未改动"
 			return rep, nil
+		case !owned:
+			// 标记在、哈希对不上：用户改过这份内容，不能删。
+			rep.Action = "skipped"
+			rep.Detail = "目录里的 SKILL.md 被改过，不是 stele 写的内容，未改动"
+			return rep, nil
 		}
 		// 复制目录里只该有 SKILL.md 和标记两个条目；有别的东西就整目录保留。
-		if extra := dirExtras(rep.Path, FileName, markerName); len(extra) > 0 {
+		extra, xerr := dirExtras(rep.Path, FileName, markerName)
+		if xerr != nil {
+			return rep, xerr
+		}
+		if len(extra) > 0 {
 			rep.Action = "skipped"
 			rep.Detail = fmt.Sprintf("目录里有 %d 个非 stele 文件（%s），未改动",
 				len(extra), strings.Join(extra, "、"))
@@ -481,31 +536,43 @@ func statusLink(l Layout, dir string) (LinkReport, error) {
 		case !samePath(target, l.Canonical):
 			rep.Action, rep.Detail = "skipped", fmt.Sprintf("软链指向 %s，不是 stele 的规范目录", target)
 		default:
+			if _, serr := os.Stat(filepath.Join(l.Canonical, FileName)); os.IsNotExist(serr) {
+				rep.Action = "skipped"
+				rep.Detail = "软链指向规范目录，但那边没有 SKILL.md（跑一次 stele skill install）"
+				return rep, nil
+			}
 			rep.Action = "unchanged"
 		}
 		return rep, nil
 	default:
-		if !hasMarker(rep.Path) {
+		cur, rerr := os.ReadFile(filepath.Join(rep.Path, FileName))
+		owned, why := ownership(rep.Path, cur)
+		if why == "foreign" {
 			rep.Action = "skipped"
 			rep.Detail = "同名真实目录不是 stele 装的"
 			return rep, nil
 		}
 		rep.Mode = "copy"
-		cur, err := os.ReadFile(filepath.Join(rep.Path, FileName))
-		if err != nil || string(cur) != content {
-			rep.Action, rep.Detail = "skipped", "复制目录里的 SKILL.md 与当前版本不一致"
-			return rep, nil
+		switch {
+		case rerr != nil:
+			rep.Action, rep.Detail = "skipped", "复制目录里没有 SKILL.md"
+		case string(cur) == content:
+			rep.Action = "unchanged"
+		case owned:
+			rep.Action, rep.Detail = "skipped", "复制目录里是旧版本，跑 stele skill install 升级"
+		default:
+			rep.Action, rep.Detail = "skipped", "复制目录里的 SKILL.md 被改过，与当前版本不一致"
 		}
-		rep.Action = "unchanged"
 		return rep, nil
 	}
 }
 
-// dirExtras 列出目录里除给定条目之外的东西。
-func dirExtras(dir string, allowed ...string) []string {
+// dirExtras 列出目录里除给定条目之外的东西。读不到目录要当错误返回：
+// 返回空列表会被当成「目录是空的」，于是做出删除目录这种判断。
+func dirExtras(dir string, allowed ...string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("读取目录 %s 失败: %w", dir, err)
 	}
 	skip := map[string]bool{}
 	for _, a := range allowed {
@@ -517,7 +584,7 @@ func dirExtras(dir string, allowed ...string) []string {
 			out = append(out, e.Name())
 		}
 	}
-	return out
+	return out, nil
 }
 
 func hasMarker(dir string) bool {
@@ -535,11 +602,14 @@ func isSymlink(p string) bool {
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
-// samePath 比较两个路径。Windows 与 macOS 的文件系统默认大小写不敏感，
-// 同一目录写成不同大小写也要认成同一个。
+// samePath 比较两个路径。
+//
+// 只在 Windows 上折叠大小写：macOS 默认大小写不敏感，但 APFS 可以建成大小写
+// 敏感卷，那里把不同路径认成同一个会导致删错东西。比较不上时卸载只会跳过并说明，
+// 这个方向上的错是安全的。
 func samePath(a, b string) bool {
 	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb

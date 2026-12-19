@@ -29,7 +29,8 @@ func (c *ctx) runSkill(argv []string) int {
 	}
 	layout, err := skill.DefaultLayout()
 	if err != nil {
-		return c.fail("%v", err)
+		// 落点配置错了属于用法问题：脚本要靠 exit 2 区分「改用法」和「重试」。
+		return c.usage("%v", err)
 	}
 
 	switch argv[0] {
