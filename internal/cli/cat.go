@@ -181,13 +181,13 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 	for _, h := range hits {
 		names = append(names, string(h.scope.Kind))
 	}
-	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", id, strings.Join(names, " 和 "))
+	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", displayName(id), strings.Join(names, " 和 "))
 	for _, h := range hits {
 		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, displayName(h.entry.ID()), h.entry.ETag, ageOf(h.entry.MTime), displayName(h.entry.Doc.Title))
 	}
 	qual := make([]string, 0, len(hits))
 	for _, h := range hits {
-		qual = append(qual, string(h.scope.Kind)+"/"+h.entry.ID())
+		qual = append(qual, displayName(string(h.scope.Kind)+"/"+h.entry.ID()))
 	}
 	fmt.Fprintf(c.errw, "读其中一条: %s stele cat %s\n", "", qual[0])
 	fmt.Fprintf(c.errw, "两条都要看:   stele cat %s\n", strings.Join(qual, " "))

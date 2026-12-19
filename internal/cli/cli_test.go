@@ -903,3 +903,42 @@ func TestAddRejectsReservedNameTitle(t *testing.T) {
 		t.Fatalf("错误信息应带出实际落成的文件名:\\n%s", errOut)
 	}
 }
+
+// 跨作用域歧义消息里的「读其中一条 / 两条都要看」两行也要转义：它们回显的是
+// 文件名，带控制字符时不能原样进终端。
+func TestCatAmbiguityHintEscapesControlChars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	name := "带\x1b[31m同名.md"
+	body := []byte("---\ntitle: 同名\nwhen: 触发\n---\n\n正文\n")
+	// 先在 project 作用域写一条正常的记忆，作用域目录才会被建出来。
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "占位", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写 project 记忆失败: %s", errOut)
+	}
+	// project 作用域在 <根>/projects/<repo-id>/，global 在 <根>/global/。
+	projRoot := filepath.Join(home, "projects")
+	entries, err := os.ReadDir(projRoot)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("应能找到 project 作用域目录: %v", err)
+	}
+	for _, dir := range []string{filepath.Join(projRoot, entries[0].Name()), filepath.Join(home, "global")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, errOut := runCLI(t, "", "cat", name)
+	if code != 2 {
+		t.Fatalf("同名歧义应 exit 2，实际 %d", code)
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("歧义提示里不该有裸 ESC:\\n%q", errOut)
+	}
+	if !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\\n%q", errOut)
+	}
+}

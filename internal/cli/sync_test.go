@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"stele/internal/store"
 )
 
 // 本地 git 环境：避免污染真实配置，全部显式指定身份。
@@ -334,4 +336,33 @@ func TestSyncIgnoresGitConfigEnvInjection(t *testing.T) {
 		t.Fatal("外部 post-commit 钩子被执行了：config 注入变量没清干净")
 	}
 	_ = home
+}
+
+// sync 报密钥命中时打印的是磁盘上的真实文件名——带控制字符时要转义。
+func TestSyncSecretHitEscapesFileName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "带\x1b[31m密钥.md"
+	body := "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "", "sync")
+	if code == 0 {
+		t.Fatal("命中密钥时 sync 应失败")
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("密钥命中行不该带裸 ESC:\n%q", errOut)
+	}
+	if !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\n%q", errOut)
+	}
 }
