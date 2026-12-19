@@ -75,19 +75,36 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	}
 	lists := make([]listing, 0, len(scopes))
 	items := make([]itemJSON, 0)
+	var unreadable []string
 	for _, sc := range scopes {
-		entries, err := sc.List()
+		res, err := sc.ListDetailed()
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		lists = append(lists, listing{scope: sc, entries: entries})
-		for _, e := range entries {
+		lists = append(lists, listing{scope: sc, entries: res.Entries})
+		for _, e := range res.Entries {
 			items = append(items, itemFor(sc, e))
+		}
+		for _, name := range res.Unreadable {
+			unreadable = append(unreadable, string(sc.Kind)+"/"+name)
 		}
 	}
 
+	if len(unreadable) > 0 {
+		// 读不动的文件不能只被跳过：那样「列全了」是假的。名单走 stderr
+		// （--json 的 stdout 必须是纯 JSON），退出码非 0 与「有缺失」一致。
+		for _, name := range unreadable {
+			fmt.Fprintf(c.errw, "读取失败: %s（权限或内容损坏，未列入）\n", name)
+		}
+	}
 	if p.boolean("json") {
-		return c.writeJSON(items)
+		if code := c.writeJSON(items); code != 0 {
+			return code
+		}
+		if len(unreadable) > 0 {
+			return 1
+		}
+		return 0
 	}
 	for i, l := range lists {
 		// 始终打印作用域头：否则「（暂无记忆）」看不出是 project 还是 global。
@@ -105,6 +122,9 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	}
 	if footer {
 		c.printActions()
+	}
+	if len(unreadable) > 0 {
+		return 1
 	}
 	return 0
 }

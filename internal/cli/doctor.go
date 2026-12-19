@@ -44,6 +44,10 @@ var advisoryKinds = map[string]bool{
 	"cross_scope_dup": true,
 	// 别的仓库的记忆目录：只要当前仓库的目录没问题，别人的目录不是健康问题。
 	"orphan_project": true,
+	// 读不动的记忆文件与目录：体检没覆盖到它们（密钥扫描也扫不到），
+	// 但这不是「记忆坏了」——报出来让人修权限即可，不该让 doctor 恒红。
+	"unreadable":     true,
+	"dir_unreadable": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -122,17 +126,30 @@ func (c *ctx) runDoctor(argv []string) int {
 
 // checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。
 func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
-	if fi, err := os.Stat(sc.Dir); err != nil || !fi.IsDir() {
-		return nil, nil
-	}
-	entries, err := sc.List()
-	if err != nil {
-		return nil, err
-	}
-
 	issues := make([]doctorIssue, 0)
 	report := func(file, kind, detail string) {
 		issues = append(issues, doctorIssue{Scope: string(sc.Kind), File: file, Kind: kind, Detail: detail})
+	}
+
+	if fi, err := os.Stat(sc.Dir); err != nil {
+		if !os.IsNotExist(err) {
+			// 目录读不了（权限、路径不是目录等）不是「目录不存在」——此前一律
+			// 当成没有记忆目录，体检报「记忆目录健康」，实际上一条都没扫。
+			report(sc.Dir, "dir_unreadable", fmt.Sprintf("记忆目录读不了：%v（这一范围没被体检覆盖）", err))
+		}
+		return issues, nil
+	} else if !fi.IsDir() {
+		report(sc.Dir, "dir_unreadable", "记忆目录路径不是目录")
+		return issues, nil
+	}
+	res, err := sc.ListDetailed()
+	if err != nil {
+		return nil, err
+	}
+	entries := res.Entries
+	// 读不动的文件：内容没被体检覆盖（密钥扫描也扫不到），要报出来。
+	for _, name := range res.Unreadable {
+		report(name, "unreadable", "记忆文件读不动（权限或内容损坏）；它的内容没被体检覆盖，先修好权限再体检")
 	}
 
 	// 保留名与改名残留不会被 List 收录，这里单独点出来。
@@ -263,16 +280,22 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 		}
 	}
 	var out []doctorIssue
-	for k, byKind := range seen {
+	for _, byKind := range seen {
 		if len(byKind) < 2 {
 			continue
 		}
 		detail := "跨作用域同名会强制消歧（cat 报歧义，写操作必须指定作用域）"
 		sameContent := true
 		var etags []string
+		// 用磁盘上的真实文件名与真实 id：此前报的是小写 id，在大小写敏感的
+		// 文件系统上照着它找不到文件（文件叫 T.md，id 是 T）。
+		realFile := ""
 		for _, kind := range []store.Kind{store.KindProject, store.KindGlobal} {
 			if e, ok := byKind[kind]; ok {
-				etags = append(etags, string(kind)+"/"+k.id+" etag "+e.ETag)
+				etags = append(etags, string(kind)+"/"+e.ID()+" etag "+e.ETag)
+				if realFile == "" {
+					realFile = e.File
+				}
 			}
 		}
 		for i := 1; i < len(etags); i++ {
@@ -285,7 +308,7 @@ func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 		}
 		out = append(out, doctorIssue{
 			Scope:  "all",
-			File:   k.id,
+			File:   realFile,
 			Kind:   "cross_scope_dup",
 			Detail: detail + "：" + strings.Join(etags, "；"),
 		})

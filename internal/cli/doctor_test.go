@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"stele/internal/store"
 )
 
 func writeGlobalFile(t *testing.T, home, name, content string) {
@@ -294,5 +298,109 @@ func TestDoctorCrossScopeDupIsAdvisory(t *testing.T) {
 	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
 	if code != 1 {
 		t.Fatalf("命中密钥应 exit 1，实际 %d:\n%s", code, out)
+	}
+}
+
+// 读不动的记忆文件：ls 与 doctor 都要报出来，不能让体检本身挂掉。
+func TestUnreadableMemoryFileIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "正常条目", "--when", "触发", "正文。"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	locked := filepath.Join(home, "global", "锁住的.md")
+	if err := os.WriteFile(locked, []byte("---\ntitle: 锁住\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Skipf("改不了权限: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o400) })
+
+	// ls：能读到的照常列出来，读不动的点名（stderr），退出码非 0。
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global")
+	if code == 0 {
+		t.Fatalf("有读不动的文件时 ls 不该报成功:\n%s", out)
+	}
+	if !strings.Contains(out, "正常条目") {
+		t.Fatalf("读得到的条目仍应列出:\n%s", out)
+	}
+	if !strings.Contains(errOut, "锁住的.md") {
+		t.Fatalf("应点名读不动的文件:\n%s", errOut)
+	}
+
+	// doctor：单列 unreadable（提示级），且不因它挂掉。
+	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("读不动只是提示级，doctor 不该失败（exit=%d）:\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "unreadable") && !strings.Contains(out, "锁住的.md") {
+		t.Fatalf("doctor 应报出读不动的文件:\n%s", out)
+	}
+}
+
+// 记忆目录读不了（路径不是目录）不是「目录不存在」：体检不能报「健康」。
+func TestDoctorReportsUnreadableDir(t *testing.T) {
+	home, _ := setup(t)
+	notDir := filepath.Join(home, "not-a-dir")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(store.HomeEnv, notDir)
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("目录读不了属提示级，doctor 不该失败（exit=%d）:\n%s", code, out)
+	}
+	if strings.Contains(out, "记忆目录健康") {
+		t.Fatalf("目录读不了时不该报「记忆目录健康」:\n%s", out)
+	}
+	if !strings.Contains(out, "读不了") {
+		t.Fatalf("应说明目录读不了:\n%s", out)
+	}
+}
+
+// 跨作用域同名要报真实文件名：大小写敏感文件系统上文件叫 Topic.md，
+// 报小写 id（topic）会让人照着找不到文件。
+func TestCrossScopeDupReportsRealFileName(t *testing.T) {
+	home, _ := setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "Topic", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写 project 记忆失败: %s", errOut)
+	}
+	// global 侧放一个大小写不同的同名文件（映射到同一个 id）。
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "topic.md"),
+		[]byte("---\ntitle: Topic\nwhen: 触发\n---\n\n另一份正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "doctor", "--scope", "all", "--json")
+	if code != 0 {
+		t.Fatalf("跨作用域同名是提示级，doctor 不该失败（exit=%d）:\n%s\n%s", code, out, errOut)
+	}
+	var payload struct {
+		Issues []struct {
+			Kind string `json:"kind"`
+			File string `json:"file"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("doctor --json 不是合法 JSON: %v\n%s", err, out)
+	}
+	found := false
+	for _, it := range payload.Issues {
+		if it.Kind != "cross_scope_dup" {
+			continue
+		}
+		found = true
+		if it.File != "Topic.md" {
+			t.Fatalf("应报真实文件名 Topic.md，实际 %q", it.File)
+		}
+	}
+	if !found {
+		t.Fatalf("应报出跨作用域同名:\n%s", out)
 	}
 }

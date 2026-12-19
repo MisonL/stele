@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"stele/internal/rules"
 	"stele/internal/store"
 	"stele/internal/version"
 )
@@ -678,5 +679,26 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "用法:") {
 			t.Fatalf("%v 应正常打印帮助: code=%d\n%s", args, code, out)
 		}
+	}
+}
+
+// rules status 与 rules install 对主档的判断必须一致：标记顺序颠倒时，
+// status 不能说「可插入规则段」（install 会拒绝改写）。
+func TestRulesStatusMatchesInstallJudgement(t *testing.T) {
+	home, _ := setup(t)
+	target := filepath.Join(home, "AGENTS.md")
+	body := "# 主档\n\n" + rules.EndMarker + "\n规则内容\n" + rules.StartMarker + "\n\n尾部\n"
+	if err := os.WriteFile(target, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "rules", "status", "--agents-file", target)
+	if code != 0 {
+		t.Fatalf("rules status 应 exit 0: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "顺序颠倒") {
+		t.Fatalf("应说明顺序颠倒:\n%s", out)
+	}
+	if strings.Contains(out, "可插入规则段") {
+		t.Fatalf("主档坏了就不该说「可插入规则段」（install 会拒绝）:\n%s", out)
 	}
 }
