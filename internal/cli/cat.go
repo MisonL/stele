@@ -183,7 +183,7 @@ func (c *ctx) ambiguous(id string, hits []found) int {
 	}
 	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", id, strings.Join(names, " 和 "))
 	for _, h := range hits {
-		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, h.entry.ID(), h.entry.ETag, ageOf(h.entry.MTime), h.entry.Doc.Title)
+		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, displayName(h.entry.ID()), h.entry.ETag, ageOf(h.entry.MTime), displayName(h.entry.Doc.Title))
 	}
 	qual := make([]string, 0, len(hits))
 	for _, h := range hits {

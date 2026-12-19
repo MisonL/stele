@@ -104,6 +104,10 @@ type Result struct {
 	Renamed bool
 }
 
+// ErrInvalidTitle 表示标题生成的记忆文件名不合法（Windows 保留设备名、控制字符、
+// 保留名）。这是用法问题（换个标题就行），不是运行时故障。
+var ErrInvalidTitle = errors.New("标题不合法")
+
 // Add 在目录锁内完成「挑名字 → 落盘」，绝不覆盖已有文件。
 func (sc *Scope) Add(req AddRequest) (*Result, error) {
 	title := strings.TrimSpace(req.Title)
@@ -277,10 +281,12 @@ func (sc *Scope) pickName(title, exclude string) (string, error) {
 			name = fmt.Sprintf("%s-%d.md", base, i)
 		}
 		if err := guard.ValidateFileName(name); err != nil {
-			// 名字本身不合法（Windows 保留设备名、控制字符）时不能静默换
-			// 下一个槽位（NUL → NUL-2.md）：那会造出与标题对不上的文件，
-			// 而且「NUL」这份记忆永远 cat 不到。直接告诉调用方。
-			return "", err
+			// 名字本身不合法（Windows 保留设备名、控制字符、保留名）时不能静默
+			// 换下一个槽位（NUL → NUL-2.md）：那会造出与标题对不上的文件，
+			// 而且「NUL」这份记忆永远 cat 不到。直接告诉调用方，并说清
+			// 用户输入的标题实际落成了哪个文件名。
+			return "", fmt.Errorf("%w: 标题 %q 落成的文件名 %s 不合法（%v）；请换个标题",
+				ErrInvalidTitle, title, name, err)
 		}
 		if name == exclude {
 			return name, nil

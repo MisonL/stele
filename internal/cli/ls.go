@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"stele/internal/guard"
 	"stele/internal/store"
 )
 
@@ -56,19 +57,12 @@ func listLine(e store.Entry) string {
 // 手写 .md 是受支持的输入：文件名叫 "\x1b[31mred.md" 时，原样打印会把终端染色、
 // 甚至伪造一行输出。JSON 模式不受影响（编码器自己转义）。
 func displayName(s string) string {
-	clean := true
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			clean = false
-			break
-		}
-	}
-	if clean {
+	if !guard.HasControlChar(s) {
 		return s
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		if guard.IsControlRune(r) {
 			fmt.Fprintf(&b, "\\x%02x", r)
 			continue
 		}

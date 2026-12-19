@@ -844,4 +844,62 @@ func TestFindAndCatEscapeControlChars(t *testing.T) {
 	if strings.Contains(errOut, "\x1b") {
 		t.Fatalf("错误信息里不该有裸 ESC:\n%q", errOut)
 	}
+	// rm 的回显同样要转义（先取真 etag，让 rm 真的成功）。
+	_, catOut, _ := runCLI(t, "", "cat", "带\x1b[31m文件.md", "--scope", "global")
+	etag := ""
+	for _, line := range strings.Split(catOut, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.TrimPrefix(line, "etag: "))
+			etag = strings.TrimSpace(strings.SplitN(etag, " ", 2)[0])
+		}
+	}
+	if etag == "" {
+		t.Fatalf("应能从 cat 输出里拿到 etag:\n%s", catOut)
+	}
+	code, out, errOut = runCLI(t, "", "rm", "带\x1b[31m文件.md", "--scope", "global", "--etag", etag)
+	if code != 0 {
+		t.Fatalf("rm 应成功: %d %s", code, errOut)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("rm 的回显不该带裸 ESC:\n%q", out)
+	}
+}
+
+// 软链拒绝是运行时环境问题（exit 1），不是用法错误（2）——别与「标题落成的文件名
+// 不合法」混在一起。
+func TestSymlinkRejectionStaysRuntimeFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的软链语义不同")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("---\ntitle: 外部\nwhen: x\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(gdir, "link.md")); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	code, _, errOut := runCLI(t, "", "rm", "link.md", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("软链拒绝应 exit 1（运行时失败），实际 %d：%s", code, errOut)
+	}
+}
+
+// 保留名标题（如 memory）现在直接报错并说清落成的文件名，不再静默改成 memory-2.md。
+func TestAddRejectsReservedNameTitle(t *testing.T) {
+	setupRepo(t)
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "memory", "--when", "触发", "正文")
+	if code != 2 {
+		t.Fatalf("保留名标题应 exit 2，实际 %d", code)
+	}
+	if !strings.Contains(errOut, "memory") {
+		t.Fatalf("错误信息应带出用户输入的标题:\\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "MEMORY.md") {
+		t.Fatalf("错误信息应带出实际落成的文件名:\\n%s", errOut)
+	}
 }

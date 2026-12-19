@@ -91,7 +91,7 @@ func (c *ctx) runAdd(argv []string) int {
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON("add", sc, res, false))
 	}
-	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, res.File, res.ETag)
+	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, displayName(res.File), res.ETag)
 	c.noteCrossScopeTwin(sc, res.File)
 	return 0
 }
@@ -178,9 +178,9 @@ func (c *ctx) runEdit(argv []string) int {
 		return c.writeJSON(newMutationJSON("edit", sc, res, false))
 	}
 	if res.Renamed {
-		fmt.Fprintf(c.out, "已重命名为 %s/%s（etag %s，旧文件已删除）\n", sc.Kind, res.File, res.ETag)
+		fmt.Fprintf(c.out, "已重命名为 %s/%s（etag %s，旧文件已删除）\n", sc.Kind, displayName(res.File), res.ETag)
 	} else {
-		fmt.Fprintf(c.out, "已更新 %s/%s（etag %s）\n", sc.Kind, res.File, res.ETag)
+		fmt.Fprintf(c.out, "已更新 %s/%s（etag %s）\n", sc.Kind, displayName(res.File), res.ETag)
 	}
 	return 0
 }
@@ -205,7 +205,7 @@ func (c *ctx) runRm(argv []string) int {
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON("rm", sc, res, true))
 	}
-	fmt.Fprintf(c.out, "已删除 %s/%s\n", sc.Kind, res.File)
+	fmt.Fprintf(c.out, "已删除 %s/%s\n", sc.Kind, displayName(res.File))
 	return 0
 }
 
@@ -312,7 +312,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 			if entry != nil {
 				etag = entry.ETag
 			}
-			fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), h.scope.Kind, idOf(h.entry.File), etag)
+			fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), h.scope.Kind, displayName(idOf(h.entry.File)), etag)
 		}
 		return nil, "", "", 2
 	}
@@ -395,9 +395,10 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	switch {
 	case errors.As(err, &secret):
 		return c.fail("检测到密钥（规则 %s，第 %d 行），拒绝写入", secret.Rule, secret.Line)
-	case errors.Is(err, guard.ErrInvalidName):
-		// 标题落成的文件名不合法（Windows 保留设备名、控制字符）属参数问题：
+	case errors.Is(err, store.ErrInvalidTitle):
+		// 标题落成的文件名不合法（Windows 保留设备名、控制字符、保留名）属参数问题：
 		// 改标题就能解决，不该跟运行时失败混在一起。
+		// 注意别按 guard.ErrInvalidName 判：软链拒绝也包着它，那是运行时环境问题（1）。
 		return c.usage("%v", err)
 	case errors.As(err, &titleExists):
 		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",

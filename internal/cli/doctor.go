@@ -143,11 +143,11 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 				continue
 			}
 			if strings.HasPrefix(de.Name(), trashPrefix) {
-				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if strings.HasPrefix(de.Name(), tmpPrefix) {
-				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {

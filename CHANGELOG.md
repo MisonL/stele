@@ -9,10 +9,14 @@
 - 读路径对**隐藏的中间态**太松：`cat .stele-trash-xxx.md`（改名残留，`ls` 看不见）读得到、
   还能 `edit`。现在点开头的名字在 cat/edit/rm 里都是用法错误（2）。
 - 写路径对 Windows 保留设备名（`NUL.md`、`CON.md`、`COM1.md`，含 `NUL.tar.gz.md` 这类
-  按第一个点判断的形式）与控制字符没有校验：在 Unix 上落盘正常，拿到 Windows 上用不了。
-  现在写路径拒绝，且是显式报错（exit 2）而非静默改名成 `NUL-2.md`。**读路径仍允许**
-  这类已存在的文件：拒读会让记忆既读不到也删不掉，更会让 doctor 的密钥扫描静默跳过
-  它们；doctor 改为报 `bad_name` 提示级。
+  按第一个点判断的形式）、控制字符与保留名（`MEMORY.md`）没有校验：在 Unix 上落盘正常，
+  拿到 Windows 上用不了，或者落成一个与标题对不上的名字（`add --title NUL` →
+  `NUL-2.md`，`add --title memory` → `memory-2.md`，两者都用「标题」查不到）。
+  现在写路径拒绝并给出可执行的说法（exit 2，报错里带出标题与实际落成的文件名）。
+  **读路径仍允许**已存在的这类文件：拒读会让记忆既读不到也删不掉，更会让 doctor 的
+  密钥扫描静默跳过它们；doctor 改为报 `bad_name` 提示级。
+- doctor 对改名残留与原子写临时文件说「可删」，但 `stele rm` 不收点开头的名字——
+  实际上只能手工删。提示文案改成说清这一点。
 - `stele sync --dry-run` 仍会创建 `~/.stele/global`：「只是看看」的命令在用户家目录里
   建出了目录。现在 dry-run 什么都不建。
 - `stele add` 的跨作用域同名提醒打在 stdout 上：stdout 是命令的正经输出（脚本会拿它

@@ -79,11 +79,16 @@ func IsWindowsDeviceName(name string) bool {
 	return windowsDeviceNames[strings.ToLower(base)]
 }
 
+// IsControlRune 判断单个字符是不是控制字符（C0/C1 与 DEL）。
+func IsControlRune(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f)
+}
+
 // HasControlChar 判断名字里有没有控制字符（C0/C1 与 DEL）。
 // 这类字符进终端会移动光标、改颜色、清屏——手写 .md 是受支持的输入，不能当攻击面。
 func HasControlChar(name string) bool {
 	for _, r := range name {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		if IsControlRune(r) {
 			return true
 		}
 	}
