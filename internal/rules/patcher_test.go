@@ -849,3 +849,50 @@ func TestWritePreservingDoesNotWrap(t *testing.T) {
 		t.Fatalf("writePreserving 不该自己加前缀（调用方会包）: %v", err)
 	}
 }
+
+// writableByMode 只在权限位可信时给结论：Windows 的 POSIX 位是合成的、root 无视
+// 模式位——这两种情况一律当作「可写」，真的写不写得了由写的那一步报错。
+func TestWritableByModeOnlyTrustsRealModeBits(t *testing.T) {
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	fi, err := os.Stat(ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := writableByMode(fi)
+	want := runtime.GOOS == "windows" || os.Geteuid() == 0
+	if got != want {
+		t.Fatalf("writableByMode(%04o) = %v，want %v（只有非 Windows 非 root 才看模式位）", fi.Mode().Perm(), got, want)
+	}
+}
+
+// 目录不存在、且最近的上级目录不可写：dry-run 不能报「将创建目录」并 exit 0，
+// 真跑会 mkdir 失败。
+func TestApplyDryRunRejectsUnwritableAncestor(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	target := filepath.Join(ro, "newdir", "AGENTS.md")
+	for _, dry := range []bool{true, false} {
+		_, err := Apply(target, DefaultBlock(), false, dry)
+		if err == nil {
+			t.Fatalf("上级目录不可写时 dry=%v 应报错，不能报「将创建目录」", dry)
+		}
+		if !strings.Contains(err.Error(), "不可写") {
+			t.Fatalf("错误应说清上级目录不可写（dry=%v）: %v", dry, err)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -354,6 +355,16 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 		if !os.IsNotExist(dirErr) {
 			return res, fmt.Errorf("检查主档目录 %s 失败: %w", dir, dirErr)
 		}
+		// 目录还不存在：建不建得出来取决于最近那个已存在的祖先目录——
+		// dry-run 也要检查它，否则「将创建目录」报得出来、真跑却 mkdir 失败。
+		base, ok := nearestExistingDir(dir)
+		baseFI, statErr := os.Stat(base)
+		if !ok || statErr != nil {
+			return res, fmt.Errorf("主档目录 %s 没有可用的上级目录（%s 不是目录）", dir, base)
+		}
+		if !writableByMode(baseFI) {
+			return res, fmt.Errorf("主档目录 %s 建不出来：最近的上级目录 %s 不可写（%04o）", dir, base, baseFI.Mode().Perm())
+		}
 		if dryRun {
 			res.Message = fmt.Sprintf("[dry-run] 将创建目录 %s 并把规则段插入 %s", dir, target)
 			return res, nil
@@ -364,9 +375,12 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 		res.CreatedDir = dir
 	} else if !fi.IsDir() {
 		return res, fmt.Errorf("主档目录 %s 不是目录", dir)
-	} else if fi.Mode().Perm()&0o200 == 0 {
+	} else if !writableByMode(fi) {
 		// 目录不可写时 rename 一定失败——早说清楚，别等真跑时给一句裸的
 		// "permission denied"（dry-run 更要提前说）。
+		//
+		// 模式位只在它们可信时才是代理：Windows 上的 POSIX 位是合成的，
+		// root 根本不看模式位——这两种情况下别拿它当结论。
 		return res, fmt.Errorf("主档目录 %s 不可写（%04o），拒绝改写；先 chmod u+w", dir, fi.Mode().Perm())
 	}
 
@@ -402,6 +416,37 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	}
 	res.Message = fmt.Sprintf("已更新主档 %s", target)
 	return res, nil
+}
+
+// writableByMode 用权限位判断目录能不能写。
+//
+// 只有在权限位可信时才用：Windows 上的 POSIX 位是合成的（可写与否由 ACL 决定），
+// root 也根本不看模式位。这两种情况下返回 true —— 真的写不写得了，写的那一步自己
+// 会给出真实错误（权限不足、只读卷……），比拿模式位猜要准。
+func writableByMode(fi os.FileInfo) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if os.Geteuid() == 0 {
+		return true
+	}
+	return fi.Mode().Perm()&0o200 != 0
+}
+
+// nearestExistingDir 找出 path 最近的、已经存在的祖先目录。
+// 用来判断「要新建的目录」能不能建：真正卡住的是最近那个已存在目录的写权限。
+func nearestExistingDir(path string) (string, bool) {
+	dir := path
+	for {
+		if fi, err := os.Stat(dir); err == nil {
+			return dir, fi.IsDir()
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir, false
+		}
+		dir = parent
+	}
 }
 
 // Status 报告主档里规则段的状态，用于排查「注入到底生效了没有」。

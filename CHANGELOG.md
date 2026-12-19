@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- `stele rules install --agents-file` 接受相对路径：主档目录不存在时会被建出来，相对路径按
+  当前工作目录解释——拼错一个路径就会在 CWD 下建出一串目录。写操作现在要求绝对路径
+  （用法错误 exit 2）；`created_dir` 字段与这条约束已写进 README 与 DESIGN。
 - `stele rules install` 在主档目录不存在时报一句裸的 OS 错误
   （「写主档失败: 写入主档失败: open …: no such file or directory」）：前缀套了两层，
   也没说清是**目录**不存在。而 `stele rules install` 是 README 快速开始里的独立一条

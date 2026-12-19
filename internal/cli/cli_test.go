@@ -680,3 +680,19 @@ func TestHelpRejectsExtraArgs(t *testing.T) {
 		}
 	}
 }
+
+// 写路径（install/uninstall）要求 --agents-file 是绝对路径：主档目录不存在时
+// 会把它建出来，相对路径按 CWD 解释——拼错一个路径就会在工作目录里建出一串目录。
+func TestRulesInstallRejectsRelativeAgentsFile(t *testing.T) {
+	setup(t)
+	code, _, errOut := runCLI(t, "", "rules", "install", "--agents-file", "rel/dir/AGENTS.md")
+	if code != 2 {
+		t.Fatalf("相对路径应 exit 2（用法错误），实际 %d", code)
+	}
+	if !strings.Contains(errOut, "绝对路径") {
+		t.Fatalf("错误信息应说清要绝对路径:\n%s", errOut)
+	}
+	if _, err := os.Stat("rel/dir"); err == nil {
+		t.Fatal("不该在 CWD 下建出目录")
+	}
+}
