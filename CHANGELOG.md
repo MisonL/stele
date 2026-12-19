@@ -10,8 +10,9 @@
   直接把它覆盖，那份内容就没了。现在残留会被避开（改名另存 `.stele-trash-<file>.1`），
   `doctor` 仍会把它报出来。
 - `sync` 写的 `.gitignore` 忽略的是 `*.tmp`，而实现真正产生的临时文件叫
-  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留会一直留在 `git status` 里，
-  也会被 `ls-files` 看到（提交用的是显式清单，所以不会误提交）。现在忽略
+  `.stele-tmp-*`（`*.tmp` 一条都匹配不到）——崩溃残留是未跟踪文件，会一直留在
+  `git status` 里（`git ls-files --others` 能看到；提交用的是显式清单，不会误提交）。
+  现在忽略
   `.stele-tmp-*` 与 `.stele-trash-*`，并会把老安装的旧版 `.gitignore` 升级掉
   （DESIGN §9 同步）。
 - `SECURITY.md` 说「作用域目录必须是真实目录」，而 DESIGN §8 与实现都**允许记忆目录
