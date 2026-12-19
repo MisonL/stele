@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -49,12 +50,36 @@ type fileLock struct {
 // （MSDN：同进程同区间不冲突，只扩展区间），所以两个 goroutine 各自开句柄
 // 都能“拿到锁”。unix 的 flock 是按打开文件描述加锁，同进程两个 fd 会互相
 // 阻塞。不加这层互斥，Windows 上的并发写就退化成竞态。
-var localLocks sync.Map // dir -> *sync.Mutex
+var localLocks sync.Map // lockKey(dir) -> *sync.Mutex
+
+// lockKey 归一化锁目录的 key：同一个目录必须只有一把进程内锁。
+//
+// 同一个目录可能被写成不同形式（相对/绝对、大小写不同、中间是软链），
+// 那样两处会拿到不同的 Mutex，进程内互斥就静默失效了——而 Windows 的
+// LockFileEx 对同进程重复锁同一区间直接返回成功，正好把这个问题盖住。
+func lockKey(dir string) string {
+	clean := filepath.Clean(dir)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = resolved
+	}
+	return strings.ToLower(clean) // Windows 的文件系统默认大小写不敏感
+}
+
+// localMutex 取出（或建出）这个 key 对应的进程内互斥锁。
+func localMutex(key string) *sync.Mutex {
+	if v, ok := localLocks.Load(key); ok {
+		return v.(*sync.Mutex)
+	}
+	v, _ := localLocks.LoadOrStore(key, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
 
 // acquireLock 对 <dir>/.stele.lock 加排他锁，拿不到就阻塞。
 func acquireLock(dir string) (*fileLock, error) {
-	muAny, _ := localLocks.LoadOrStore(dir, &sync.Mutex{})
-	mu := muAny.(*sync.Mutex)
+	mu := localMutex(lockKey(dir))
 	mu.Lock()
 
 	path := filepath.Join(dir, lockFileName)
@@ -89,7 +114,8 @@ func (l *fileLock) release() {
 	}
 	if l.f != nil {
 		ov := windowsOverlapped{}
-		procUnlockFileEx.Call(
+		// 解锁的返回值不影响后续：Close 会释放锁，错误也无从补救。
+		_, _, _ = procUnlockFileEx.Call(
 			uintptr(l.f.Fd()),
 			0,
 			maxLockRange,
