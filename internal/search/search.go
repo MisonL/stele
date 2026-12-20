@@ -24,7 +24,7 @@ type Hit struct {
 
 // Rank 按分数降序排序，同分按文件名升序，保证结果稳定。
 func Rank(query string, docs []Doc) []Hit {
-	tokens := Tokenize(query)
+	tokens := QueryTokens(query)
 	hits := make([]Hit, 0, len(docs))
 	for i := range docs {
 		hits = append(hits, Hit{Index: i, Score: Score(tokens, docs[i])})
@@ -88,9 +88,22 @@ func tokenSet(s string) map[string]bool {
 	return set
 }
 
-// Tokenize 归一化小写；CJK 连续串产出原串与相邻二元组；ASCII 按非字母数字切分，
-// 并额外拆 snake_case 与 camelCase。
+// QueryTokens 是查询侧的分词：CJK 连续串只产出原串与相邻二元组（单字查询本身就是
+// 一个单字段，原串就是那个字）。文档侧索引比查询侧多出单字（见 Tokenize），
+// 但查询侧不能产出单字——否则多字查询会命中只含其中某个字的无关条目，
+// 分数与命中集合都会变。
+func QueryTokens(s string) []string {
+	return tokenize(s, false)
+}
+
+// Tokenize 是文档侧索引的分词：归一化小写；CJK 连续串产出原串、相邻二元组与
+// 每个单字（单字查询靠它命中）；ASCII 按非字母数字切分，并额外拆 snake_case 与
+// camelCase。
 func Tokenize(s string) []string {
+	return tokenize(s, true)
+}
+
+func tokenize(s string, indexDocs bool) []string {
 	var (
 		out  []string
 		seen = make(map[string]bool)
@@ -116,9 +129,9 @@ func Tokenize(s string) []string {
 			for k := 0; k+1 < len(seg); k++ {
 				add(string(seg[k : k+2]))
 			}
-			// 单字也要进索引：查询只有一个字（「审」）时 Tokenize 只产出这个字，
-			// 文档侧没有单字 token 就恒不命中。
-			if len(seg) > 1 {
+			// 单字只进文档索引：查询「审」只有这一个字，文档侧没有单字 token 就恒
+			// 不命中；反过来查询侧产出单字会让「发布」命中只含「发」的条目。
+			if indexDocs && len(seg) > 1 {
 				for _, r := range seg {
 					add(string(r))
 				}

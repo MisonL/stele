@@ -73,7 +73,7 @@ func (c *ctx) runCat(argv []string) int {
 		}
 		switch len(got) {
 		case 0:
-			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）", arg, describeScopes(use), listFiles(use)))
+			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）", displayName(arg), describeScopes(use), listFiles(use)))
 		case 1:
 			hits = append(hits, got[0])
 		default:

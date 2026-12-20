@@ -56,7 +56,7 @@ func (c *ctx) runFind(argv []string) int {
 			candidates = append(candidates, candidate{scope: sc, entry: e})
 		}
 		for _, f := range res.Unreadable {
-			unreadable = append(unreadable, string(sc.Kind)+"/"+f)
+			unreadable = append(unreadable, string(sc.Kind)+"/"+displayName(f))
 		}
 	}
 

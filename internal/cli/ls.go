@@ -105,7 +105,7 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 			items = append(items, itemFor(sc, e))
 		}
 		for _, name := range res.Unreadable {
-			unreadable = append(unreadable, string(sc.Kind)+"/"+name)
+			unreadable = append(unreadable, string(sc.Kind)+"/"+displayName(name))
 		}
 	}
 
