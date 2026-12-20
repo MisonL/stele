@@ -33,7 +33,7 @@
 
 0. **入口是前置条件，不是安装产物。** `~/.codex/AGENTS.md`、`~/.dsh/AGENTS.md` 两条软链与
    `~/.claude/CLAUDE.md` 的 `@~/.agents/AGENTS.md` 要自己建；`install.sh` 不碰别的 harness
-   配置，只检测并打印命令（`tests/acceptance.sh` 第 4 步也是自己造出它们再验证解析）。
+   配置，只检测并打印命令（`tests/acceptance.sh` 第 4 步自己造出这三条入口再验证解析）。
 1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`stele` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
 2. **skill 只放一份。** `~/.agents/skills/stele/SKILL.md`，其余靠软链。复制四份必然漂移。
    唯一的例外是 Windows：没开开发者模式时建不了软链，`stele skill install` 会在

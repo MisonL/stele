@@ -153,10 +153,11 @@ when: 涉及生产发布或上线交接时触发
 | omp | `<repo-rules>` 全文注入同一份 | 原生读 `~/.agents/skills` | 规则 + skill |
 | agy (Antigravity) | 自动发现 `AGENTS.md` / `GEMINI.md` | 未验证 | 规则 + skill |
 
-三段文本是同一份真源，所以「五个 harness」在磁盘上是三条软链加一个 import，没有第二份副本。
+三段文本是同一份真源，所以「五个 harness」在磁盘上是两条软链加一个 import，没有第二份副本。
 
 **这三条入口要自己建**（`install.sh` 只写二进制、skill 与 `~/.agents/AGENTS.md`，
-不新建也不修改别的 harness 配置；检测不到时它会在输出里给出可直接粘贴的命令）：
+不新建也不修改别的 harness 的规则入口与配置文件——skill 软链另算；检测不到时它会在
+输出里给出可直接粘贴的命令）：
 
 ```sh
 ln -sfn ~/.agents/AGENTS.md ~/.codex/AGENTS.md    # Codex CLI

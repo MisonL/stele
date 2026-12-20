@@ -97,7 +97,10 @@ say "假 HOME 里执行 install.sh"
 ( cd "$BUILD" && HOME="$FAKE" ./install.sh > "$WORK/install.out" 2>&1 ) || die "install.sh 失败"
 [ -x "$FAKE/.local/bin/stele" ] || die "二进制未安装"
 # harness 规则入口不是安装产物：应提示缺失，且绝不自动创建。
-grep -q 'harness 的规则入口' "$WORK/install.out" || die "install.sh 应提示 harness 规则入口"
+grep -q 'Codex CLI 缺入口' "$WORK/install.out" || die "install.sh 应提示 Codex 缺入口"
+grep -q 'ln -sfn' "$WORK/install.out" || die "install.sh 的提示应含可执行的 ln -sfn 命令"
+grep -q 'Claude Code 缺 import' "$WORK/install.out" || die "install.sh 应提示 Claude 缺 import"
+grep -q '三条入口都在' "$WORK/install.out" && die "全新 HOME 不该报「三条入口都在」"
 [ ! -e "$FAKE/.codex/AGENTS.md" ] || die "install.sh 不该自动建 codex 入口"
 [ ! -e "$FAKE/.dsh/AGENTS.md" ] || die "install.sh 不该自动建 dsh 入口"
 [ ! -e "$FAKE/.claude/CLAUDE.md" ] || die "install.sh 不该自动建 claude CLAUDE.md"
@@ -123,9 +126,13 @@ say "各 harness 的规则入口解析"
 printf '# 全局约定\n\n@~/.agents/AGENTS.md\n' > "$FAKE/.claude/CLAUDE.md"
 grep -q '@~/.agents/AGENTS.md' "$FAKE/.claude/CLAUDE.md" || die "claude import 缺失"
 ln -sfn "$FAKE/.agents/AGENTS.md" "$FAKE/.codex/AGENTS.md"
+mkdir -p "$FAKE/.dsh"
+ln -sfn "$FAKE/.agents/AGENTS.md" "$FAKE/.dsh/AGENTS.md"
 [ "$(readlink "$FAKE/.codex/AGENTS.md")" = "$FAKE/.agents/AGENTS.md" ] || die "codex 软链解析失败"
-[ -f "$FAKE/.codex/AGENTS.md" ] && grep -q 'stele:start' "$FAKE/.codex/AGENTS.md" || die "同一份主档对 codex/dsh 也应可见"
-printf '  claude=@import  codex=软链  dsh=同一份主档（截断预算内）\n'
+[ "$(readlink "$FAKE/.dsh/AGENTS.md")" = "$FAKE/.agents/AGENTS.md" ] || die "dsh 软链解析失败"
+grep -q 'stele:start' "$FAKE/.codex/AGENTS.md" || die "codex 侧应看见规则段"
+grep -q 'stele:start' "$FAKE/.dsh/AGENTS.md" || die "dsh 侧应看见规则段"
+printf '  claude=@import  codex=软链  dsh=软链（同一份主档）\n'
 
 say "omp 真实系统提示自证"
 if command -v omp > /dev/null 2>&1; then

@@ -185,34 +185,40 @@ else
   "$RB" rules install --agents-file "$RULES"
 fi
 
-# harness 规则入口不在 install.sh 的职责里（不碰别的 harness 配置），但新机器上少了
-# 它们等于「装了却读不到规则」。这里只检测 + 给出可直接粘贴的命令。
+# harness 规则入口不在 install.sh 的职责里（不碰别的 harness 的规则入口与配置文件），
+# 但新机器上少了它们等于「装了却读不到规则」。这里只检测 + 给出可直接粘贴的命令。
+#
+# 检测看的是「真的读得到规则段」而不是「文件存在」：软链指错地方、复制了一份旧主档、
+# CLAUDE.md 里只有一句被注释掉的 @import，都算缺——否则就是本段要消灭的那种「假就绪」。
 say ""
 say "- 各 harness 的规则入口（stele 不新建这些文件，只提示）"
 missing=0
-if [ ! -e "$HOME/.codex/AGENTS.md" ]; then
+if ! grep -q 'stele:start' "$HOME/.codex/AGENTS.md" 2>/dev/null; then
   missing=1
-  say "  Codex CLI 缺入口：ln -sfn $RULES $HOME/.codex/AGENTS.md"
+  say "  Codex CLI 缺入口：mkdir -p '$HOME/.codex' && ln -sfn '$RULES' '$HOME/.codex/AGENTS.md'"
 fi
-if [ ! -e "$HOME/.dsh/AGENTS.md" ]; then
+if ! grep -q 'stele:start' "$HOME/.dsh/AGENTS.md" 2>/dev/null; then
   missing=1
-  say "  dsh / dsh-tui 缺入口：ln -sfn $RULES $HOME/.dsh/AGENTS.md"
+  say "  dsh / dsh-tui 缺入口：mkdir -p '$HOME/.dsh' && ln -sfn '$RULES' '$HOME/.dsh/AGENTS.md'"
 fi
+# Claude 只认真正的 import 行（注释里的不算）；自定义 AGENTS_HOME 时也不拿默认路径顶替。
 claude_ok=0
 if [ -f "$HOME/.claude/CLAUDE.md" ]; then
-  if grep -qF "@$RULES" "$HOME/.claude/CLAUDE.md" 2>/dev/null \
-    || grep -qF "@~/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+  if grep -qxE "[[:space:]]*@$(printf '%s' "$RULES" | sed 's/[.[\*^$()+?{|]/\\&/g')[[:space:]]*" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+    claude_ok=1
+  elif [ "$RULES" = "$HOME/.agents/AGENTS.md" ] \
+    && grep -qxE "[[:space:]]*@~/.agents/AGENTS.md[[:space:]]*" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
     claude_ok=1
   fi
 fi
 if [ "$claude_ok" -eq 0 ]; then
   missing=1
-  say "  Claude Code 缺 import：在 $HOME/.claude/CLAUDE.md 里加一行 @$RULES"
+  say "  Claude Code 缺 import：mkdir -p '$HOME/.claude'，并在 CLAUDE.md 里加一行 @$RULES"
 fi
 if [ "$missing" -eq 0 ]; then
   say "  三条入口都在（codex / dsh 软链 + claude import）"
 else
-  say "  以上只是提示，命令由你确认后执行；stele 不会自动改别的 harness 配置。"
+  say "  以上只是提示，命令由你确认后执行；stele 不会自动改别的 harness 的规则入口与配置文件（skill 软链另算）。"
 fi
 
 say ""
