@@ -436,3 +436,120 @@ func TestSyncKeepsCustomGitignore(t *testing.T) {
 		t.Fatalf("用户自定义的 .gitignore 不该被覆盖: %q", string(data))
 	}
 }
+
+// 预暂存在仓库索引里的无关文件不能被 sync 一起提交（git commit 默认提交整个暂存区，
+// 会绕过密钥扫描与「显式清单」的承诺）。
+func TestSyncIgnoresPreStagedFiles(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "先有一条", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("首次 sync 失败: %s", errOut)
+	}
+	gdir := filepath.Join(home, "global")
+	// 往仓库里放一个无关文件并预先 git add（含未扫描内容）。
+	junk := "secretish.txt"
+	if err := os.WriteFile(filepath.Join(gdir, junk), []byte("sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		// core.quotepath=false：否则中文文件名输出成八进制转义，断言对不上。
+		full := append([]string{"-c", "core.quotepath=false"}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Dir = gdir
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	runGit("add", "--", junk)
+	// 再写一条新记忆并 sync。
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "新记忆", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 失败: %d\n%s\n%s", code, out, errOut)
+	}
+	files := runGit("show", "--name-only", "--pretty=format:", "HEAD")
+	if strings.Contains(files, junk) {
+		t.Fatalf("预暂存的无关文件不该进提交:\n%s", files)
+	}
+	if !strings.Contains(files, "新记忆.md") {
+		t.Fatalf("扫描清单里的文件应进提交:\n%s", files)
+	}
+	// 用户自己暂存的东西仍留在暂存区，不被我们清掉。
+	staged := runGit("diff", "--cached", "--name-only")
+	if !strings.Contains(staged, junk) {
+		t.Fatalf("用户预暂存的文件应原样留在暂存区:\n%s", staged)
+	}
+}
+
+// 软链不是记忆：sync 不扫描、不提交、不因悬空软链失败（与 ls / 写路径同口径）。
+func TestSyncSkipsSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("---\ntitle: 外部\nwhen: x\n---\n\nsk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(gdir, "hostlink.md")); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "nowhere.md"), filepath.Join(gdir, "dangling.md")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 不该因软链失败: %d\n%s", code, out)
+	}
+	cmd := exec.Command("git", "ls-files")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git ls-files 失败: %v\n%s", err, b)
+	}
+	if strings.Contains(string(b), "hostlink.md") || strings.Contains(string(b), "dangling.md") {
+		t.Fatalf("软链不该被提交:\n%s", b)
+	}
+	if raw, err := os.ReadFile(outside); err != nil || !strings.Contains(string(raw), "外部") {
+		t.Fatalf("软链指向的文件不该被动: %v", err)
+	}
+}
+
+// .gitignore 是软链时拒绝跟随写入（不把内容写进软链指向的文件）。
+func TestSyncRefusesSymlinkGitignore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("原内容\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(gdir, ".gitignore")); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	if code, _, _ := runCLI(t, "", "sync", "--scope", "global"); code == 0 {
+		t.Fatal("软链 .gitignore 时 sync 应失败")
+	}
+	if b, err := os.ReadFile(outside); err != nil || string(b) != "原内容\n" {
+		t.Fatalf(".gitignore 软链指向的文件不该被改写: %v %q", err, b)
+	}
+}
