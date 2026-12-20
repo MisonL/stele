@@ -113,7 +113,7 @@ func (c *ctx) noteCrossScopeTwin(just *store.Scope, file string) {
 		// 提醒不该混进去。
 		fmt.Fprintf(c.errw, "注意: %s 里已有同名条目（etag %s）；以后 stele cat %s 会报歧义，\n"+
 			"      请写 stele cat %s/%s 或先删掉其中一条。\n",
-			sc.Kind, entry.ETag, idOf(file), just.Kind, idOf(file))
+			sc.Kind, entry.ETag, displayName(idOf(file)), just.Kind, displayName(idOf(file)))
 	}
 }
 
@@ -303,7 +303,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		file = hits[0].entry.File
 		return hits[0].scope, file, idOf(file), 0
 	case 0:
-		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", id, describeScopes(all), listFiles(all))
+		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", displayName(id), describeScopes(all), listFiles(all))
 	default:
 		fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，写哪一个必须指定：\n", displayName(id), describeScopesOf(hits))
 		for _, h := range hits {

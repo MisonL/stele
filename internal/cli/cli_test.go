@@ -1143,6 +1143,14 @@ func TestMutationErrorsEscapeControlCharID(t *testing.T) {
 			t.Fatalf("%s 的报错里 id 应转义: %q", tc.name, got)
 		}
 	}
+	// 自动定位失败（writeTarget 的 case 0）：同样不能回显未转义的 id。
+	c.errw = &bytes.Buffer{}
+	if code := c.writeTargetProbe(id); code != 1 {
+		t.Fatalf("自动定位失败应 exit 1，实际 %d", code)
+	}
+	if got := c.errw.(*bytes.Buffer).String(); strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+		t.Fatalf("自动定位失败的报错里 id 应转义: %q", got)
+	}
 	// 写歧义（project/global 同名）：writeTarget 的报错也要转义。
 	c.errw = &bytes.Buffer{}
 	if code := c.mutationFailure(sc, id, "", &store.TitleExistsError{File: "带\x1b[31m文件.md", ETag: "abc"}); code != 1 {
@@ -1183,4 +1191,15 @@ func TestMutationErrorsEscapeControlCharIDCLI(t *testing.T) {
 	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
 		t.Fatalf("edit 报错里的 id 应转义: %q", errOut)
 	}
+}
+
+// writeTargetProbe 走一次「自动定位失败」的路径（不带 --scope，id 不存在），
+// 返回退出码，stderr 留在 c.errw 里供断言。
+func (c *ctx) writeTargetProbe(id string) int {
+	sc, _, _, code := c.writeTarget(id, "", false)
+	if code != 0 {
+		return code
+	}
+	_ = sc
+	return 0
 }
