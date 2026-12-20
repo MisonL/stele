@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -215,7 +216,31 @@ func (c *ctx) runSync(argv []string) int {
 		return c.fail("git add 失败: %v", err)
 	}
 	if _, err := gitWithEnv(dir, idxEnv, "diff", "--cached", "--quiet"); err == nil {
-		c.syncNote(p, "没有变更，无需同步。\n")
+		// 没有新变更不等于「不用同步」：上一次 push 可能失败，本地提交还在。
+		// 直接报成功会让远端永远缺这些记忆，而每次重跑都报「无需同步」。
+		if !p.boolean("push") {
+			c.syncNote(p, "没有变更，无需同步。\n")
+			return c.finishSync(res, p)
+		}
+		ahead := unpushedCount(dir)
+		if ahead == 0 {
+			c.syncNote(p, "没有变更，远端已是最新。\n")
+			return c.finishSync(res, p)
+		}
+		if ahead > 0 {
+			c.syncNote(p, "没有新变更，但本地有 %d 个未推送提交，继续推送。\n", ahead)
+		} else {
+			c.syncNote(p, "没有新变更，但还没有上游分支，继续推送。\n")
+		}
+		releaseLock()
+		if code := c.pushOrigin(p, dir); code != 0 {
+			return code
+		}
+		res.Pushed = true
+		if !p.boolean("json") {
+			fmt.Fprintf(c.out, "已同步 %d 个文件到 %s\n", res.Files, dir)
+			fmt.Fprintln(c.out, "已推送到 origin。")
+		}
 		return c.finishSync(res, p)
 	}
 
@@ -243,16 +268,8 @@ func (c *ctx) runSync(argv []string) int {
 
 	// 6. 推送（显式 --push 才做，永不 force）。
 	if p.boolean("push") {
-		if _, err := git(dir, "remote", "get-url", "origin"); err != nil {
-			return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
-		}
-		args := []string{"push"}
-		if branch, err := git(dir, "symbolic-ref", "--short", "HEAD"); err == nil && strings.TrimSpace(branch) != "" {
-			// 首次推送需要建立上游跟踪，否则 git 会要求先 --set-upstream。
-			args = append(args, "--set-upstream", "origin", strings.TrimSpace(branch))
-		}
-		if _, err := git(dir, args...); err != nil {
-			return c.fail("git push 失败: %v", err)
+		if code := c.pushOrigin(p, dir); code != 0 {
+			return code
 		}
 		res.Pushed = true
 	}
@@ -275,6 +292,35 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(c.out, format, args...)
+}
+
+// unpushedCount 返回本地领先上游的提交数；没有上游（首次推送）返回 -1。
+func unpushedCount(dir string) int {
+	out, err := git(dir, "rev-list", "--count", "@{upstream}..HEAD")
+	if err != nil {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// pushOrigin 推送当前分支到 origin（显式 --push 才调用，永不 force）。
+func (c *ctx) pushOrigin(p *parsed, dir string) int {
+	if _, err := git(dir, "remote", "get-url", "origin"); err != nil {
+		return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
+	}
+	args := []string{"push"}
+	if branch, err := git(dir, "symbolic-ref", "--short", "HEAD"); err == nil && strings.TrimSpace(branch) != "" {
+		// 首次推送需要建立上游跟踪，否则 git 会要求先 --set-upstream。
+		args = append(args, "--set-upstream", "origin", strings.TrimSpace(branch))
+	}
+	if _, err := git(dir, args...); err != nil {
+		return c.fail("git push 失败: %v", err)
+	}
+	return 0
 }
 
 func (c *ctx) finishSync(res syncResult, p *parsed) int {

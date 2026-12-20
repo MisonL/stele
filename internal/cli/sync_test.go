@@ -103,6 +103,57 @@ func TestSyncPushToLocalBareRemote(t *testing.T) {
 	}
 }
 
+// 上次 push 失败后，本地提交还在；再跑 sync --push 不能因为「没有变更」就报成功
+// 并永远不重试（远端会安静地缺这些记忆）。
+func TestSyncPushRetriesUnpushedCommits(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("init bare: %v %s", err, out)
+	}
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "第一次", "--when", "测试", "一")
+	code, _, errOut := runCLI(t, "", "sync", "--scope", "global", "--remote", remote, "--push")
+	if code != 0 {
+		t.Fatalf("首次 sync 失败: %s", errOut)
+	}
+
+	dir := filepath.Join(home, "global")
+	// 让 push 失败：把 origin 指向不存在的路径。
+	if out, err := exec.Command("git", "-C", dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git")).CombinedOutput(); err != nil {
+		t.Fatalf("set-url: %v %s", err, out)
+	}
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "第二次", "--when", "测试", "二")
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global", "--push"); code != 1 || !strings.Contains(errOut, "git push 失败") {
+		t.Fatalf("push 失败应 exit 1 并说明: code=%d %s", code, errOut)
+	}
+	// 本地提交必须还在。
+	if out, err := exec.Command("git", "-C", dir, "log", "--oneline").CombinedOutput(); err != nil || strings.Count(string(out), "\n") < 2 {
+		t.Fatalf("本地提交应保留: err=%v out=%s", err, out)
+	}
+
+	// 修好 origin 后再跑：应把未推送的提交补推上去，而不是报「无需同步」。
+	if out, err := exec.Command("git", "-C", dir, "remote", "set-url", "origin", remote).CombinedOutput(); err != nil {
+		t.Fatalf("set-url: %v %s", err, out)
+	}
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--push")
+	if code != 0 {
+		t.Fatalf("重试 push 失败: %s", errOut)
+	}
+	if !strings.Contains(out, "未推送") || !strings.Contains(out, "已推送到 origin") {
+		t.Fatalf("应说明补推了未推送提交:\n%s", out)
+	}
+	// 远端应拿到两次提交，且本地不再领先。
+	remoteLog, err := exec.Command("git", "--git-dir", remote, "log", "--oneline").CombinedOutput()
+	if err != nil || strings.Count(string(remoteLog), "\n") < 2 {
+		t.Fatalf("远端应有两次提交: err=%v out=%s", err, remoteLog)
+	}
+	ahead, err := exec.Command("git", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(ahead)) != "0" {
+		t.Fatalf("补齐后本地不该领先: err=%v out=%s", err, ahead)
+	}
+}
+
 func TestSyncDryRunDoesNotTouchRepo(t *testing.T) {
 	gitEnv(t)
 	home, _ := setup(t)
