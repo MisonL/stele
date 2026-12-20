@@ -918,3 +918,122 @@ func TestStatusReportsUnreadableCopyDirFile(t *testing.T) {
 		t.Fatal("读不到复制目录里的 SKILL.md 时应报错，而不是当成不存在")
 	}
 }
+
+// 相对软链指向规范目录（同一处）不能算「指向别处」：status 应认成自己的、
+// uninstall 应能删掉它。
+func TestRelativeSymlinkToCanonicalIsRecognized(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	l := testLayout(t)
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatalf("install 失败: %v", err)
+	}
+	// 把 .claude 的链接换成相对链接（从落点目录指向规范目录）。
+	link := filepath.Join(l.Harnesses[0], DirName)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(filepath.Dir(link), l.Canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, link); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	rep, err := Status(l)
+	if err != nil {
+		t.Fatalf("status 失败: %v", err)
+	}
+	var found bool
+	for _, lr := range rep.Links {
+		if lr.Path == link {
+			found = true
+			if lr.Action != "unchanged" || lr.Mode != "link" {
+				t.Fatalf("相对软链应认成自己的链接（unchanged/link），实际 %+v", lr)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("status 里没有 %s: %+v", link, rep.Links)
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatalf("uninstall 失败: %v", err)
+	}
+	var removed bool
+	for _, lr := range res.Links {
+		if lr.Path == link && lr.Action == "removed" {
+			removed = true
+		}
+	}
+	if !removed {
+		t.Fatalf("uninstall 应删掉指向规范目录的相对软链: %+v", res.Links)
+	}
+	if _, lerr := os.Lstat(link); !os.IsNotExist(lerr) {
+		t.Fatalf("卸载后软链应已删除: %v", lerr)
+	}
+}
+
+// 软链目标与规范目录词法不同但实际是同一处（HOME/目录本身是软链）时也要认出来。
+func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	realRoot := t.TempDir()
+	aliasParent := t.TempDir()
+	alias := filepath.Join(aliasParent, "home")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	l := Layout{
+		Canonical: filepath.Join(alias, ".agents", "skills", DirName),
+		Harnesses: []string{filepath.Join(alias, ".claude", "skills")},
+	}
+	mustMkdir(t, l.Harnesses[0])
+	if _, err := Install(l, false); err != nil {
+		t.Fatalf("install 失败: %v", err)
+	}
+	// 用真实路径（不带标志软链）重建落点链接：词法不同、指向同一处。
+	link := filepath.Join(l.Harnesses[0], DirName)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	realCanonical := filepath.Join(realRoot, ".agents", "skills", DirName)
+	if err := os.Symlink(realCanonical, link); err != nil {
+		t.Fatalf("重建软链失败: %v", err)
+	}
+	rep, err := Status(l)
+	if err != nil {
+		t.Fatalf("status 失败: %v", err)
+	}
+	for _, lr := range rep.Links {
+		if lr.Path == link && lr.Action != "unchanged" {
+			t.Fatalf("经别名路径指向同一处的软链应认成自己的，实际 %+v", lr)
+		}
+	}
+	// 真卸载：dry-run 不删规范目录；真跑会先删规范目录再比较链接目标，
+	// 这时解析必须仍认得出别名路径（否则留下悬空软链）。
+	if res, err := Uninstall(l, true); err != nil {
+		t.Fatalf("uninstall --dry-run 失败: %v", err)
+	} else {
+		for _, lr := range res.Links {
+			if lr.Path == link && lr.Action != "removed" {
+				t.Fatalf("dry-run 应报 removed，实际 %+v", lr)
+			}
+		}
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatalf("uninstall 失败: %v", err)
+	}
+	for _, lr := range res.Links {
+		if lr.Path == link && lr.Action != "removed" {
+			t.Fatalf("别名路径下真卸载应删掉软链，实际 %+v", lr)
+		}
+	}
+	if _, lerr := os.Lstat(link); !os.IsNotExist(lerr) {
+		t.Fatalf("真卸载后软链应已删除（不能留悬空链接）: %v", lerr)
+	}
+}

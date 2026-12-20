@@ -341,10 +341,34 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 		res.Message = "规则段状态已符合要求，无需改动"
 		return res, nil
 	}
-	if remove && action == ActionRemoved {
-		backup := target + ".bak-stele"
+	// 备份位置先查一遍：真跑时备份不是普通文件是硬失败（没法安全保存原始内容），
+	// dry-run 也得报同样的错——不能 dry-run 说「将插入」而真跑失败。
+	// 必须放在 restoreFromBackup 之前：对 FIFO 做 os.ReadFile 会挂死。
+	// 用 Lstat 而不是 Stat：软链备份同样要拒（注释说的「不是普通文件」）。
+	// 只要主档原本存在（包括 0 字节）就要查：安装时会为它写备份。
+	backup := target + ".bak-stele"
+	backupExists := false
+	if exists {
+		bfi, statErr := os.Lstat(backup)
+		switch {
+		case statErr == nil && bfi.Mode().IsRegular():
+			backupExists = true
+		case statErr == nil:
+			// 备份位置不是普通文件（目录、软链、设备、FIFO）：没法安全保存原始内容。
+			return res, fmt.Errorf("备份 %s 不是普通文件（%s），拒绝改写主档；先手工处理它", backup, bfi.Mode())
+		case os.IsNotExist(statErr):
+			// 还没备份，安装时真跑会写。
+		default:
+			// 备份状态未知（权限、IO 错误）就不能继续覆盖主档。
+			return res, fmt.Errorf("检查备份 %s 失败: %w", backup, statErr)
+		}
+	}
+
+	restoredFromBackup := false
+	if remove && action == ActionRemoved && backupExists {
 		if restored, ok := restoreFromBackup(backup, newText); ok {
 			newText = restored
+			restoredFromBackup = true
 			res.Message = "已按安装前备份逐字节还原主档"
 		}
 	}
@@ -390,31 +414,38 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 		return res, nil
 	}
 
+	// 只有安装才留备份：卸载时的主档里带着我们刚写进去的规则段，把它当「原始版本」
+	// 存成 .bak-stele 会把还原点写脏（装到新文件再卸，会得到一份带规则段的假备份）。
 	// 备份只留第一次：反复重装不该覆盖掉安装前的原始版本。
-	backup := target + ".bak-stele"
-	if len(data) > 0 {
-		fi, statErr := os.Stat(backup)
-		switch {
-		case statErr == nil && fi.Mode().IsRegular():
-			// 备份已存在，保留原始那份。
-		case statErr == nil:
-			// 备份位置不是普通文件（目录、软链、设备）：没法安全保存原始内容。
-			return res, fmt.Errorf("备份 %s 不是普通文件（%s），拒绝改写主档；先手工处理它", backup, fi.Mode())
-		case os.IsNotExist(statErr):
-			if err := writePreserving(backup, data, fileMode(target)); err != nil {
-				return res, fmt.Errorf("写备份失败: %w", err)
-			}
-			res.Backup = backup
-		default:
-			// 备份状态未知（权限、IO 错误）就不能继续覆盖主档。
-			return res, fmt.Errorf("检查备份 %s 失败: %w", backup, statErr)
+	// 按 exists 而不是 len(data)>0：原本就是 0 字节的主档也要留下备份，
+	// 否则卸载时它会被当成「安装新建的空文件」删掉（软链目标也会一起没）。
+	if exists && !remove && !backupExists {
+		if err := writePreserving(backup, data, fileMode(target)); err != nil {
+			return res, fmt.Errorf("写备份失败: %w", err)
 		}
+		res.Backup = backup
+	}
+
+	// 移除后主档只剩空白（原本只有规则段）：删掉文件，别留一个 0 字节的 AGENTS.md。
+	// 有安装前备份且还原成空串时不删——那说明安装前它就是一个空文件，原样还原。
+	if remove && action == ActionRemoved && !restoredFromBackup && strings.TrimSpace(newText) == "" {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return res, fmt.Errorf("删除空主档失败: %w", err)
+		}
+		res.Message = fmt.Sprintf("已从 %s 移除规则段并删除空主档", target)
+		return res, nil
 	}
 
 	if err := writePreserving(target, []byte(newText), fileMode(target)); err != nil {
 		return res, fmt.Errorf("写主档失败: %w", err)
 	}
-	res.Message = fmt.Sprintf("已更新主档 %s", target)
+	if remove {
+		if !restoredFromBackup {
+			res.Message = fmt.Sprintf("已从 %s 移除规则段", target)
+		}
+	} else {
+		res.Message = fmt.Sprintf("已更新主档 %s", target)
+	}
 	return res, nil
 }
 

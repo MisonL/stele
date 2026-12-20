@@ -82,7 +82,7 @@ stele ls
 2. `stele skill install`：`SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
 3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
-它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
+它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。卸载不会新建 `.bak-stele`；移除后主档为空且没有安装前备份（即主档本来就是 stele 建的）时删掉文件，原本就存在的空主档会按备份保留。`install.sh --uninstall` 在找不到支持子命令的二进制、而规则段或 skill 确实还在时 exit 1（真没东西可卸是 0）。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
 
 ## 用法
 
@@ -98,7 +98,7 @@ stele ls
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
 | `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
 | `stele skill install\|uninstall [--dry-run] [--json]`、`stele skill status [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
-| `stele rules install\|uninstall [--dry-run]`、`stele rules status [--agents-file P] [--json]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`） |
+| `stele rules install\|uninstall [--dry-run]`、`stele rules status [--agents-file P] [--json]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`）；`--dry-run` 只属于 `install|uninstall` |
 
 `cat` 的正文原样输出（那是 Markdown 本身，转义会破坏格式）：控制字符只在标题、`when`、
 文件名、列表与错误提示里转成 `\xNN`。

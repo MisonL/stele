@@ -80,7 +80,10 @@ PY
 cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
 
 step=0
-say() { step=$((step + 1)); printf '\n== %d/9 %s ==\n' "$step" "$1"; }
+# 步骤总数按脚本里以 say " 开头的行数算：加一步不用再手工改分母（之前写死 9，
+# 加了一步后打出「10/9」）。
+STEPS=$(grep -cE '^[[:space:]]*say "' "$0" || true)
+say() { step=$((step + 1)); printf '\n== %d/%s %s ==\n' "$step" "$STEPS" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
 say "在仓库副本里构建"
@@ -121,7 +124,10 @@ printf '  claude=@import  codex=软链  dsh=同一份主档（截断预算内）
 
 say "omp 真实系统提示自证"
 if command -v omp > /dev/null 2>&1; then
-  ( cd "$WORK" && HOME="$FAKE" timeout 90 omp render-system > "$WORK/render.txt" 2>/dev/null ) || die "omp render-system 失败"
+  # macOS 没有 GNU timeout：有就限时 90 秒，没有就直接跑（这一步会无限等才是问题）。
+  OMP_TIMEOUT=""
+  if command -v timeout > /dev/null 2>&1; then OMP_TIMEOUT="timeout 90"; fi
+  ( cd "$WORK" && HOME="$FAKE" $OMP_TIMEOUT omp render-system > "$WORK/render.txt" 2>/dev/null ) || die "omp render-system 失败"
   grep -q 'stele:start' "$WORK/render.txt" || die "omp 系统提示里没有规则段"
   grep -q '^- stele:' "$WORK/render.txt" || die "omp 技能清单里没有 stele"
   printf '  <repo-rules> 含规则段，<skills> 含 stele 条目\n'
@@ -172,6 +178,26 @@ if [ -n "$REAL_HASH" ]; then
   [ "$NOW" = "$REAL_HASH" ] || die "回退卸载改动了真实 AGENTS.md"
 fi
 printf '  旧二进制被跳过，仓库构建完成卸载并逐字节还原\n'
+
+say "卸载失败要非 0：有残留却找不到支持子命令的二进制"
+# 重新装一遍（规则段 + skill 都在），再拿一份没有编译好二进制的 install.sh 去卸载：
+# 它只能提示手工清理，但明明有东西没卸掉，退出码不能是 0。
+( cd "$BUILD" && HOME="$FAKE" ./install.sh > /dev/null ) || die "再次安装失败"
+mkdir -p "$WORK/nobin" "$WORK/emptybin"
+cp "$BUILD/install.sh" "$WORK/nobin/install.sh"
+cp -R "$BUILD/internal" "$WORK/nobin/internal"
+RC=0
+( cd "$WORK/nobin" && HOME="$FAKE" STELE_BIN_DIR="$WORK/emptybin" ./install.sh --uninstall > "$WORK/uninst.out" 2>&1 ) || RC=$?
+[ "$RC" -ne 0 ] || die "有残留时卸载失败应返回非 0（实际 0）"
+grep -q 'stele:start' "$FAKE/.agents/AGENTS.md" || die "卸载失败时不该改动主档"
+( cd "$BUILD" && HOME="$FAKE" STELE_BIN_DIR="$FAKE/.local/bin" ./install.sh --uninstall > /dev/null ) \
+  || die "收尾卸载失败"
+# 真没东西可卸（空 HOME、没有二进制）时仍是 exit 0。
+EMPTY_HOME="$WORK/empty-home"
+mkdir -p "$EMPTY_HOME"
+( cd "$WORK/nobin" && HOME="$EMPTY_HOME" STELE_BIN_DIR="$WORK/emptybin" ./install.sh --uninstall > /dev/null 2>&1 ) \
+  || die "没有任何残留时 --uninstall 应 exit 0"
+printf '  找到残留时 exit %s，主档未被动，随后正常卸载成功；空 HOME 卸载 exit 0\n' "$RC"
 
 say "dry-run 回退：装好的二进制太老时用仓库里的构建"
 # dry-run 不执行安装步骤，$BIN_DIR 里可能还留着老的（不支持 rules/skill 的）版本。
