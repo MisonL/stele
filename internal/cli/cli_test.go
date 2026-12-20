@@ -1114,7 +1114,51 @@ func TestControlOnlyMissingIDReportsNotFound(t *testing.T) {
 }
 
 // 错误信息里回显的 id 必须转义（转义形式还原后含控制字符，不能再原样打到 stderr）。
+// 直接调 mutationFailure：Windows 不允许文件名里带控制字符，做不出这样的文件。
 func TestMutationErrorsEscapeControlCharID(t *testing.T) {
+	home, work := setupRepo(t)
+	c := &ctx{store: store.New(home, work), errw: &bytes.Buffer{}, out: &bytes.Buffer{}}
+	id := "带\x1b[31m文件"
+	sc, err := c.store.Scope(store.KindGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"缺 etag", &store.ETagRequiredError{Current: "abc123"}, 2},
+		{"etag 不匹配", &store.ETagMismatchError{Current: "abc123"}, 1},
+		{"记忆不存在", store.ErrFileNotExists, 1},
+	}
+	for _, tc := range cases {
+		c.errw = &bytes.Buffer{}
+		code := c.mutationFailure(sc, id, "", tc.err)
+		if code != tc.code {
+			t.Fatalf("%s 应 exit %d，实际 %d", tc.name, tc.code, code)
+		}
+		got := c.errw.(*bytes.Buffer).String()
+		if strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+			t.Fatalf("%s 的报错里 id 应转义: %q", tc.name, got)
+		}
+	}
+	// 写歧义（project/global 同名）：writeTarget 的报错也要转义。
+	c.errw = &bytes.Buffer{}
+	if code := c.mutationFailure(sc, id, "", &store.TitleExistsError{File: "带\x1b[31m文件.md", ETag: "abc"}); code != 1 {
+		t.Fatalf("同名冲突应 exit 1，实际 %d", code)
+	}
+	if got := c.errw.(*bytes.Buffer).String(); strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+		t.Fatalf("同名冲突的报错里文件名应转义: %q", got)
+	}
+}
+
+// 端到端复现评审的 P1：真实文件（文件名含 ESC）上用转义 id 跑 rm/edit，
+// stderr 不能出现裸 ESC。Windows 不允许控制字符文件名，跳过。
+func TestMutationErrorsEscapeControlCharIDCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许控制字符")
+	}
 	home, _ := setupRepo(t)
 	gdir := filepath.Join(home, "global")
 	if err := os.MkdirAll(gdir, 0o700); err != nil {
@@ -1125,7 +1169,6 @@ func TestMutationErrorsEscapeControlCharID(t *testing.T) {
 		t.Fatal(err)
 	}
 	escaped := `带\x1b[31m文件`
-	// rm 缺 etag（用法错误 2）。
 	code, _, errOut := runCLI(t, "", "rm", "--scope", "global", escaped)
 	if code != 2 {
 		t.Fatalf("缺 etag 应 exit 2，实际 %d：%s", code, errOut)
@@ -1133,16 +1176,11 @@ func TestMutationErrorsEscapeControlCharID(t *testing.T) {
 	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
 		t.Fatalf("rm 报错里的 id 应转义: %q", errOut)
 	}
-	// edit etag 不匹配（运行时失败 1）。
 	code, _, errOut = runCLI(t, "", "edit", escaped, "--scope", "global", "--etag", "deadbeefdead", "新正文")
 	if code != 1 {
 		t.Fatalf("etag 不匹配应 exit 1，实际 %d：%s", code, errOut)
 	}
 	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
 		t.Fatalf("edit 报错里的 id 应转义: %q", errOut)
-	}
-	// 写歧义（project/global 同名）时的报错也要转义。
-	if err := os.MkdirAll(filepath.Join(home, "projects"), 0o700); err != nil {
-		t.Fatal(err)
 	}
 }
