@@ -316,3 +316,18 @@ func TestBlockScalarIndentAndUnknownKey(t *testing.T) {
 		t.Fatalf("真 when 应保留:\n%s", out2)
 	}
 }
+
+// 块标量头后面的注释（`title: | # 备注`）是合法 YAML；不能把它当值，也不能把续行留成孤儿。
+func TestBlockScalarHeaderWithComment(t *testing.T) {
+	d := ParseDoc("c.md", "---\ntitle: | # 备注\n  commented title\nwhen: w\n---\nbody\n")
+	if d.Title != "commented title" {
+		t.Fatalf("带注释的块标量头应折叠出 commented title，实际 %q", d.Title)
+	}
+	out := RenderDoc(Doc{Title: "新", When: d.When, Body: d.Body, fm: d.fm, HasFrontmatter: true})
+	if strings.Contains(out, "commented title") {
+		t.Fatalf("写回后不该留下孤儿续行:\n%s", out)
+	}
+	if again := ParseDoc("c.md", out); again.Title != "新" || again.When != "w" {
+		t.Fatalf("往返不稳定: %q %q", again.Title, again.When)
+	}
+}
