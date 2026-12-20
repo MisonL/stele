@@ -436,6 +436,9 @@ func TestEditAndRemoveRejectSymlinkedFile(t *testing.T) {
 
 // 删除失败时仍返回已删掉的项：CLI 靠这个把已删项报出来，不能因为一个删不掉就吞掉。
 func TestCleanLeftoversReturnsRemovedOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的目录权限位不阻止删除（权限模型不同）")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root 不受权限位约束")
 	}
