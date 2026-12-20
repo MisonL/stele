@@ -101,9 +101,15 @@ if [ "$UNINSTALL" -eq 1 ]; then
   # 老二进制没有 rules 子命令时不能硬跑：set -e 会让脚本在这里中止，
   # skill 卸载与收尾提示都不会执行。
   # 顺序沿用原来的 rules_target：先看装好的那个，仓库里的构建可能更旧。
+  # 真没东西可卸（没有支持子命令的二进制，也确实没有残留）时仍算成功；
+  # 但明明有规则段/已装的 skill 却卸载不了，必须非 0——不能提示手工清理完还报成功。
+  UNINSTALL_LEFT=0
   if RB=$(probe_target rules "$BIN_DIR/stele" "$HERE/stele"); then
     run "$RB" rules uninstall --agents-file "$RULES"
   else
+    if [ -f "$RULES" ] && grep -q 'stele:start' "$RULES" 2>/dev/null; then
+      UNINSTALL_LEFT=1
+    fi
     say "  找不到支持 rules 子命令的 stele 二进制；可从仓库重新构建后运行 stele rules uninstall"
   fi
   say "- 移除 skill 与各 harness 的接入口"
@@ -112,10 +118,17 @@ if [ "$UNINSTALL" -eq 1 ]; then
   else
     # 没有支持 skill 子命令的二进制（用户先删了程序，或装的是太老的版本）：
     # 只能提示手工清理。
+    if [ -e "$SKILL_DIR/SKILL.md" ] || [ -L "$CLAUDE_SKILLS/stele" ] || [ -L "$CODEX_SKILLS/stele" ]; then
+      UNINSTALL_LEFT=1
+    fi
     say "  找不到支持 skill 子命令的 stele 二进制，请手动删除 $SKILL_DIR/SKILL.md"
     say "  以及 $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
   fi
   say "- 保留：$BIN_DIR/stele 与 ~/.stele（记忆在里面，需要彻底清理时手动删）"
+  if [ "$UNINSTALL_LEFT" -ne 0 ]; then
+    say "未完全卸载：上面列出的内容需要手工清理（见上）；清理后可重跑 ./install.sh --uninstall 确认。"
+    exit 1
+  fi
   exit 0
 fi
 
@@ -138,7 +151,7 @@ if [ "$DRY" -eq 1 ]; then
   # dry-run 不要求二进制就位：全新 checkout 上也要能跑。
   # 有二进制就直接让它报计划（--dry-run 只读不写；不能套 run——run 在 dry-run 下只回显）。
   if RB=$(rules_target); then
-    "$RB" skill install --dry-run || say "  （skill 计划生成失败，跳过）"
+    "$RB" skill install --dry-run || { echo "  skill 计划生成失败" >&2; exit 1; }
   else
     say "  [dry-run] stele skill install"
   fi

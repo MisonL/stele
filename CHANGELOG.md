@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `verify.sh` 没清 git 的重定向环境变量（`GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/
+  `GIT_COMMON_DIR`）：调用者带着它们跑验收时，脚本里的 `git init` / `git remote add`
+  会作用到用户的真实仓库上。`tests/acceptance.sh`、`tests/versioning.sh` 早就清了，
+  现在 `verify.sh` 对齐。
+- `stele rules install|uninstall --dry-run` 不检查备份位置：备份被一个目录占着时
+  真跑会硬失败，dry-run 却说「将插入规则段」（假绿）。现在备份的存在性/类型检查移到
+  dry-run 返回之前。
+- `stele rules uninstall` 的三处：卸载不再新建 `.bak-stele`（卸载时的主档带着刚写进去的
+  规则段，存成「原始版本」会把还原点写脏；装到全新文件再卸以前会得到一份假的）；
+  主档清空后删除文件，不留 0 字节 `AGENTS.md`；卸载文案从「已更新主档」改成「已移除
+  规则段」。
+- `stele skill status/uninstall` 把相对软链误判成「指向别处」：`ln -s ../../../xxx/stele
+  ~/.claude/skills/stele` 明明指向规范目录，却因为词法不同被跳过、也删不掉；指向别名
+  路径（同一目录的另一条软链路径）同样误判。现在软链目标按链接所在目录解析成绝对路径，
+  两边都解析软链后再比较。
+- `install.sh --uninstall` 在「找不到支持子命令的二进制、但主档里确实还有规则段 /
+  skill 确实还装着」时仍 exit 0：提示了手工清理却报成功。现在这种情况 exit 1；
+  真没东西可卸仍是 0。dry-run 里 skill 计划生成失败也不再被 `|| say ...` 吞掉。
+- `scripts/release-notes.sh` 放过 `0.5.2.` 这种尾点版本：shell 按 `.` 切分会丢掉末尾
+  空段，于是它匹配到 `[0.5.2]` 段。改成精确的三段式正则校验（非法版本号 exit 2）。
+- `tests/acceptance.sh` 的 omp 步骤裸用 `timeout`：macOS 没有 GNU `timeout` 时整步失败。
+  现在探测 `command -v timeout`，有才限时。步骤分母以前写死 9，加了一步后打成「10/9」，
+  改成按脚本里的 `say` 行数动态数。
+- `Makefile` 的 `ci` 目标缺 `fuzz`（ci.yml 有跑，「本地与 CI 跑同一条命令」的前提破了）；
+  `cover` 用 `go tool cover | tail -1` 把上游退出码吞掉；`lint` 在没装 golangci-lint 时
+  静默跳过还返回 0——「质量门禁全过」成假话。三处都改成如实失败。
+
 ## [0.5.3] - 2026-12-19
 
 ### Fixed
