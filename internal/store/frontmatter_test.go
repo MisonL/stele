@@ -186,3 +186,19 @@ func TestParseDocFlattensMultilineValue(t *testing.T) {
 		t.Fatalf("frontmatter 里不能出现裸换行:\n%s", out)
 	}
 }
+
+// 标题首尾带单引号时，写出去再读回来不能把引号丢掉（quoteValue 必须加双引号包住）。
+func TestSingleQuotedTitleRoundTrips(t *testing.T) {
+	for _, title := range []string{"'abc'", "''", "'", "a'b", "'a", "a'"} {
+		doc := Doc{Title: title, When: "触发", Body: "正文\n"}
+		parsed := ParseDoc(title+".md", RenderDoc(doc))
+		if parsed.Title != title {
+			t.Errorf("title %q 往返后变成 %q（原始渲染：%q）", title, parsed.Title, RenderDoc(doc))
+		}
+		// 再渲染一次不能变样（edit 写回后不该继续丢东西）。
+		again := ParseDoc(title+".md", RenderDoc(parsed))
+		if again.Title != title {
+			t.Errorf("title %q 二次往返变成 %q", title, again.Title)
+		}
+	}
+}

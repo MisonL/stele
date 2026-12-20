@@ -171,6 +171,9 @@ func quoteValue(v string) string {
 	}
 	need := strings.Contains(v, ": ") || strings.Contains(v, " #") ||
 		strings.ContainsAny(v, "\"") ||
+		// 单引号开头/结尾必须引：否则 unquote 会把 `'abc'` 当成 YAML 单引号标量剥掉引号，
+		// 写回时又落成 `abc`——标题里的引号就这么永久丢了。
+		strings.HasPrefix(v, "'") || strings.HasSuffix(v, "'") ||
 		strings.HasPrefix(v, " ") || strings.HasSuffix(v, " ")
 	if !need {
 		switch v[0] {

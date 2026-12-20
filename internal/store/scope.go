@@ -65,9 +65,13 @@ func (sc *Scope) Lock() (func(), error) {
 	return func() { lock.release() }, nil
 }
 
-// Ensure 建目录，权限 0700。
+// Ensure 建目录（权限 0700），并把已存在目录的权限收紧回 0700。
 func (sc *Scope) Ensure() error {
-	return os.MkdirAll(sc.Dir, 0o700)
+	if err := os.MkdirAll(sc.Dir, 0o700); err != nil {
+		return err
+	}
+	tightenDirMode(sc.Dir)
+	return nil
 }
 
 // Entry 是目录里一份记忆的读取结果。

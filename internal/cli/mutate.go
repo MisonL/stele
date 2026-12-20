@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"stele/internal/guard"
 	"stele/internal/store"
@@ -40,6 +41,15 @@ func idOf(file string) string {
 	return strings.TrimSuffix(file, filepath.Ext(file))
 }
 
+// requireUTF8 拒绝非 UTF-8 输入：原字节写进磁盘后 --json 会替换成 U+FFFD，
+// 同一份记忆两个样子（往返对不上）。
+func (c *ctx) requireUTF8(label, s string) int {
+	if utf8.ValidString(s) {
+		return 0
+	}
+	return c.usage("%s 不是合法的 UTF-8 文本（含无效字节）", label)
+}
+
 // oneLine 把多行/多余空白压成一行，标题与 when 都是单行值。
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
@@ -61,11 +71,28 @@ func (c *ctx) runAdd(argv []string) int {
 	if strings.TrimSpace(body) == "" {
 		return c.usage("add 需要正文：用位置参数或 --stdin 提供")
 	}
-	title := oneLine(guard.StripPrivate(p.str("title", "")))
+	if code := c.requireUTF8("正文", body); code != 0 {
+		return code
+	}
+	rawTitle := p.str("title", "")
+	if code := c.requireUTF8("--title", rawTitle); code != 0 {
+		return code
+	}
+	title := oneLine(guard.StripPrivate(rawTitle))
 	if title == "" {
 		return c.usage("add 需要 --title")
 	}
 	when, hasWhen := whenFlag(p)
+	if hasWhen {
+		if code := c.requireUTF8("--when", when); code != 0 {
+			return code
+		}
+		// 给了 --when 但值是空串：以前会被当成「提供了 when」而静默通过，
+		// 落成的文件没有 when——绕过了「--when 或 --no-when」的显式决定。
+		if oneLine(guard.StripPrivate(when)) == "" {
+			return c.usage("--when 不能给空值：要触发条件就写「涉及…时」，不需要就显式加 --no-when")
+		}
+	}
 	noWhen := p.boolean("no-when")
 	if !hasWhen && !noWhen {
 		// 触发条件是列表里唯一的检索信号，缺了会退化成正文首行（噪声）。
@@ -135,7 +162,11 @@ func (c *ctx) runEdit(argv []string) int {
 	req := store.EditRequest{File: file, ETag: p.str("etag", "")}
 
 	if p.has("title") {
-		title := oneLine(guard.StripPrivate(p.str("title", "")))
+		rawTitle := p.str("title", "")
+		if code := c.requireUTF8("--title", rawTitle); code != 0 {
+			return code
+		}
+		title := oneLine(guard.StripPrivate(rawTitle))
 		if title == "" {
 			return c.usage("--title 不能为空（要改标题就给出新标题）")
 		}
@@ -143,6 +174,9 @@ func (c *ctx) runEdit(argv []string) int {
 	}
 	if p.has("when") || p.has("desc") {
 		when, _ := whenFlag(p)
+		if code := c.requireUTF8("--when", when); code != 0 {
+			return code
+		}
 		trimmed := strings.TrimSpace(when)
 		if trimmed == "" {
 			return c.usage("--when 不能给空值：清空触发条件会让这条记忆从列表里失去检索信号；这条记忆没用了就 rm 它")
@@ -165,6 +199,11 @@ func (c *ctx) runEdit(argv []string) int {
 	}
 	if req.SetBody && strings.TrimSpace(req.Body) == "" {
 		return c.usage("剔除 <private> 后正文为空，拒绝写入（不想改正文就别给正文）")
+	}
+	if req.SetBody {
+		if code := c.requireUTF8("正文", req.Body); code != 0 {
+			return code
+		}
 	}
 	if !req.SetTitle && !req.SetWhen && !req.SetBody {
 		return c.usage("edit 至少要改一样：--title、--when 或正文")

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"stele/internal/guard"
@@ -48,6 +49,9 @@ var advisoryKinds = map[string]bool{
 	// 但这不是「记忆坏了」——报出来让人修权限即可，不该让 doctor 恒红。
 	"unreadable":     true,
 	"dir_unreadable": true,
+	// 目录权限过宽（本机其他用户可读）：写操作会把已存在的目录收紧回 0700，
+	// 这里报出来让人知道该 chmod；但数据本身没坏，不该让体检恒红。
+	"dir_perm": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -164,6 +168,10 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	} else if !fi.IsDir() {
 		report(sc.Dir, "dir_unreadable", "记忆目录路径不是目录")
 		return issues, nil
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
+		// SECURITY/DESIGN 承诺记忆目录是 0700；Windows 的权限位不是 POSIX 模式。
+		report(sc.Dir, "dir_perm", fmt.Sprintf("目录权限过宽（%04o）：本机其他用户可读；建议 chmod 700 %s（下次写入也会自动收紧）",
+			fi.Mode().Perm(), sc.Dir))
 	}
 	res, err := sc.ListDetailed()
 	if err != nil {
