@@ -133,6 +133,12 @@ func (c *ctx) runSync(argv []string) int {
 		} else if err != nil {
 			return c.fail("读取 .gitignore 失败: %v", err)
 		}
+		// 用户自定义 .gitignore 时不会包含我们的三行，锁文件就会显示成未跟踪的
+		// `?? .stele.lock`（锁在 sync 里就会创建）。仓库本地的 .git/info/exclude
+		// 只影响这台机器上的这个克隆，不动用户的 .gitignore，也不进提交。
+		if err := ensureGitExclude(dir); err != nil {
+			return c.fail("写 .git/info/exclude 失败: %v", err)
+		}
 	}
 
 	// 3. --remote：没有就加，已有就改。
@@ -401,4 +407,44 @@ func gitWithEnv(dir string, extra []string, args ...string) (string, error) {
 		return string(out), errors.New(msg)
 	}
 	return string(out), nil
+}
+
+// syncExcludeLines 是 stele 在同步仓库里绝不提交的东西（与 .gitignore 的三行一致）。
+var syncExcludeLines = []string{".stele.lock", ".stele-tmp-*", ".stele-trash-*"}
+
+// ensureGitExclude 把 stele 的忽略项补进仓库本地的 .git/info/exclude：
+// 用户自定义了 .gitignore 时，锁文件不该显示成未跟踪文件；写在这里只影响本克隆。
+// 已存在的不重复追加；文件不存在就建（git init 一般已建好 info/ 目录）。
+func ensureGitExclude(dir string) error {
+	infoDir := filepath.Join(dir, ".git", "info")
+	path := filepath.Join(infoDir, "exclude")
+	cur, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	have := make(map[string]bool)
+	for _, line := range strings.Split(string(cur), "\n") {
+		have[strings.TrimSpace(line)] = true
+	}
+	var add []string
+	for _, line := range syncExcludeLines {
+		if !have[line] {
+			add = append(add, line)
+		}
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(infoDir, 0o700); err != nil {
+		return err
+	}
+	out := string(cur)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	if out == "" {
+		out = "# 由 stele sync 维护（只影响本克隆）\n"
+	}
+	out += strings.Join(add, "\n") + "\n"
+	return os.WriteFile(path, []byte(out), 0o600)
 }

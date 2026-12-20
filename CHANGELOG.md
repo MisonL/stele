@@ -9,6 +9,9 @@
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →
   真实索引对齐」，网络推送前先放锁（push 最长 60 秒，不该让 add/edit/rm 陪着等）；
   `--dry-run` 不取锁（锁会建 `.stele.lock`，dry-run 承诺不写盘）。
+- 用户自定义 `.gitignore` 时 `.stele.lock` 会显示成未跟踪文件（`?? .stele.lock`）：现在
+  sync 把三行忽略项补进仓库本地的 `.git/info/exclude`（只影响本克隆，不改用户的
+  `.gitignore`，也不进提交）。
 
 ## [0.5.4] - 2026-12-20
 
