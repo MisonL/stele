@@ -33,6 +33,7 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("别动\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Windows 的软链语义与权限模型不同（其它用例同样跳过），软链分支只在 unix 上验。
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(outside, filepath.Join(gdir, ".stele-tmp-link")); err != nil {
 			t.Skipf("本机不能建软链: %v", err)
@@ -56,11 +57,13 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 			t.Fatalf("%s 不该被动: %v", kept, err)
 		}
 	}
-	if _, err := os.Lstat(filepath.Join(gdir, ".stele-tmp-link")); err != nil {
-		t.Fatalf("软链不该被碰: %v", err)
-	}
-	if b, err := os.ReadFile(outside); err != nil || string(b) != "别动\n" {
-		t.Fatalf("软链指向的文件不该被动: %v %q", err, b)
+	if runtime.GOOS != "windows" {
+		if _, err := os.Lstat(filepath.Join(gdir, ".stele-tmp-link")); err != nil {
+			t.Fatalf("软链不该被碰: %v", err)
+		}
+		if b, err := os.ReadFile(outside); err != nil || string(b) != "别动\n" {
+			t.Fatalf("软链指向的文件不该被动: %v %q", err, b)
+		}
 	}
 
 	// 再跑一次：没有残留，退出码仍是 0，且说人话。
