@@ -41,6 +41,9 @@ type Leftover struct {
 	// Diverged 为 true 表示目标文件回来了，但这份 trash 的内容与它不同：崩溃后用户
 	// 可能又写了一条同名记忆，残留里是未合并的旧版本。clean 默认也不删这类。
 	Diverged bool `json:"diverged,omitempty"`
+	// Unreadable 为 true 表示读不出残留/目标的内容（权限等）或认不出原文件名：
+	// 判不了等不等，按「不确定」处理，同样默认不删。
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // Leftovers 列出残留的中间态文件（只读、不取锁）。
@@ -75,7 +78,7 @@ func (sc *Scope) Leftovers() ([]Leftover, error) {
 			if !it.Orphan {
 				// 目标回来了不等于这份残留就是废纸：崩溃后用户可能又 add 了一条
 				// 同名但内容不同的记忆，trash 里那份是旧版本，删了就真没了。
-				it.Diverged = trashDiffersFromTarget(sc.Dir, name)
+				it.Diverged, it.Unreadable = trashDiffersFromTarget(sc.Dir, name)
 			}
 		}
 		out = append(out, it)
@@ -97,28 +100,33 @@ func trashOriginal(name string) string {
 
 // IsDivergedTrash 判断给定的 trash 残留是否「目标还在、但内容不同」（供 doctor 使用）。
 func IsDivergedTrash(dir, name string) bool {
-	return !trashTargetMissing(dir, name) && trashDiffersFromTarget(dir, name)
+	if trashTargetMissing(dir, name) {
+		return false
+	}
+	diverged, _ := trashDiffersFromTarget(dir, name)
+	return diverged
 }
 
 // IsOrphanTrash 判断给定的 trash 残留对应的目标记忆是否已不存在（供 doctor 使用）。
 func IsOrphanTrash(dir, name string) bool { return trashTargetMissing(dir, name) }
 
 // trashDiffersFromTarget 判断 trash 残留的内容是否与目标记忆不同。
-// 读不出来时按「不同」处理（保守：宁可跳过等人确认，也不静默删）。
-func trashDiffersFromTarget(dir, name string) bool {
+// 认不出原名或读不出内容时返回 (true, true)：判不了等不等，按「不确定」处理，
+// 宁可跳过等人确认，也不静默删。
+func trashDiffersFromTarget(dir, name string) (diverged, unreadable bool) {
 	orig := trashOriginal(name)
 	if orig == "" {
-		return true
+		return true, true
 	}
 	a, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return true
+		return true, true
 	}
 	b, err := os.ReadFile(filepath.Join(dir, orig))
 	if err != nil {
-		return true
+		return true, true
 	}
-	return !bytes.Equal(a, b)
+	return !bytes.Equal(a, b), false
 }
 
 // trashTargetMissing 判断 trash 残留对应的目标记忆是否已经不存在。
@@ -181,7 +189,7 @@ func (sc *Scope) CleanLeftovers(dryRun, force bool) (removed, skipped []Leftover
 // partitionOrphans 把残留分成「可以删」与「孤儿/内容有分歧（可能是唯一副本）」，保持原顺序。
 func partitionOrphans(items []Leftover, force bool) (removed, skipped []Leftover) {
 	for _, it := range items {
-		if (it.Orphan || it.Diverged) && !force {
+		if (it.Orphan || it.Diverged || it.Unreadable) && !force {
 			skipped = append(skipped, it)
 			continue
 		}

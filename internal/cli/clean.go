@@ -22,7 +22,7 @@ type cleanSkipped struct {
 	Scope  string `json:"scope"`
 	File   string `json:"file"`
 	Size   int64  `json:"size"`
-	Reason string `json:"reason,omitempty"` // orphan：目标已不存在；diverged：内容与目标不同
+	Reason string `json:"reason,omitempty"` // orphan：目标已不存在；diverged：内容与目标不同；unreadable：读不出内容
 }
 
 // cleanResult 是 stele clean 的 JSON 形态。
@@ -68,7 +68,10 @@ func (c *ctx) runClean(argv []string) int {
 		}
 		for _, it := range skipped {
 			reason := "orphan"
-			if it.Diverged {
+			switch {
+			case it.Unreadable:
+				reason = "unreadable"
+			case it.Diverged:
 				reason = "diverged"
 			}
 			res.Skipped = append(res.Skipped, cleanSkipped{
@@ -114,6 +117,11 @@ func (c *ctx) runClean(argv []string) int {
 	}
 	for _, it := range res.Skipped {
 		// 这类残留可能是唯一副本：不删，但要明确告诉用户怎么处理。
+		if it.Reason == "unreadable" {
+			fmt.Fprintf(c.out, "跳过 %s/%s：读不出残留或目标的内容（权限/形态异常），按不确定处理；确认不要了再加 --force 删\n",
+				it.Scope, displayName(it.File))
+			continue
+		}
 		if it.Reason == "diverged" {
 			fmt.Fprintf(c.out, "跳过 %s/%s：目标记忆回来了，但这份残留的内容与它不同（可能是崩溃前未合并的旧版本）；先 diff 确认，确认不要了再加 --force 删\n",
 				it.Scope, displayName(it.File))

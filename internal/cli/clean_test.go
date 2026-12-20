@@ -433,6 +433,69 @@ func TestCleanSkipsDivergedTrashUnlessForced(t *testing.T) {
 	}
 }
 
+// 只有 diverged 残留时 doctor 是提示级（exit 0）；读不出内容按 unreadable 保守跳过。
+func TestDoctorDivergedIsAdvisoryAndUnreadableSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同（Windows / root）")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: d\nwhen: w\n---\n\n新\n"
+	if err := os.WriteFile(filepath.Join(gdir, "d.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-d.md"), []byte("旧\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 只有这一类残留：提示级，不阻断。
+	if code, out, _ := runCLI(t, "", "doctor", "--scope", "global", "--json"); code != 0 {
+		t.Fatalf("只有 diverged 时 doctor 应 exit 0: %d\n%s", code, out)
+	} else if !strings.Contains(out, "diverged_trash") || !strings.Contains(out, `"advisory":true`) {
+		t.Fatalf("diverged 应是提示级: %s", out)
+	}
+
+	// 读不出内容：按 unreadable 跳过，不误报成「内容不同」。
+	unread := filepath.Join(gdir, ".stele-trash-u.md")
+	if err := os.WriteFile(unread, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "u.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unread, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(unread, 0o600) }()
+	code, out, _ := runCLI(t, "", "clean", "--scope", "global", "--json")
+	if code != 0 {
+		t.Fatalf("clean 失败: %d", code)
+	}
+	var res struct {
+		Skipped []struct {
+			File   string `json:"file"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("不是合法 JSON: %v\n%s", err, out)
+	}
+	found := false
+	for _, it := range res.Skipped {
+		if it.File == ".stele-trash-u.md" {
+			found = true
+			if it.Reason != "unreadable" {
+				t.Fatalf("读不出内容时 reason 应为 unreadable: %+v", it)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("读不出的残留应被跳过: %+v", res.Skipped)
+	}
+}
+
 // doctor 对孤儿 trash 要报成阻断级并说清「可能是唯一一份内容」。
 func TestDoctorReportsOrphanTrash(t *testing.T) {
 	home, _ := setupRepo(t)
