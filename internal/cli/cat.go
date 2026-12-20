@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"stele/internal/guard"
@@ -23,6 +24,31 @@ func fileNameOf(id string) string {
 		return id
 	}
 	return id + ".md"
+}
+
+// unescapeID 把列表里显示的 \xNN 转义还原回原字符。
+//
+// ls/find/cat 打印带控制字符的文件名时会转成 \xNN（防终端注入），但那个形式不是
+// 合法 id——用户照着列表粘进 cat 就会被「文件名不能包含路径分隔符（反斜杠）」拒掉。
+// 这里把它还原，让转义形式可以直接当 id 用。
+//
+// 只认 \x 后跟两位十六进制；不认识的 \ 原样留着（含反斜杠的 id 本来就会被拒）。
+func unescapeID(s string) string {
+	if !strings.Contains(s, `\x`) && !strings.Contains(s, `\X`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && (s[i+1] == 'x' || s[i+1] == 'X') {
+			if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+				b.WriteRune(rune(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 type catItem struct {
@@ -141,7 +167,7 @@ func collectHits(scopes []*store.Scope, name string) ([]found, error) {
 	// add 会把标题里的空格转成下划线落盘，而用户手里拿到的常常是标题原文。
 	// 精确名找不到时再按标题形式试一次，避免「ls 看着有、cat 说没有」。
 	base := strings.TrimSuffix(name, ".md")
-	if slug := guard.Slug(base); slug != base {
+	if slug := guard.Slug(base); slug != "" && slug != base {
 		return collectExact(scopes, slug+".md")
 	}
 	return nil, nil

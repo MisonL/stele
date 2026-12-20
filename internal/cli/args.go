@@ -76,6 +76,7 @@ func normalizeID(s string) string {
 	if s == "" {
 		return s
 	}
+	s = unescapeID(s)
 	if strings.EqualFold(filepath.Ext(s), ".md") {
 		return s
 	}

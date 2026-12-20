@@ -1041,3 +1041,266 @@ func TestHelpListsExitCode3(t *testing.T) {
 		t.Fatalf("help 的退出码说明应含 3:\n%s", out)
 	}
 }
+
+// unescapeID 把列表里显示的 \xNN 还原回原字符（跨平台，不依赖文件系统）。
+func TestUnescapeID(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"正常名字", "正常名字"},
+		{"带\x1b[31m红", "带\x1b[31m红"},
+		{`z\x1b[31m`, "z\x1b[31m"},
+		{`z\x1B[31m`, "z\x1b[31m"},
+		{`a\x80b`, "a\u0080b"},
+		{`a\xZZb`, `a\xZZb`},
+		{`结尾\x1`, `结尾\x1`},
+		{`a\\b`, `a\\b`},
+		// 含 \xNN 就按转义还原（含反斜杠的 id 本来就会被拒，不存在歧义）
+		{`a\\x1b`, "a\\\x1b"},
+	}
+	for _, tc := range cases {
+		if got := unescapeID(tc.in); got != tc.want {
+			t.Errorf("unescapeID(%q) = %q，want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// ls 的文本输出里带控制字符的 ID 是 \xNN 转义形式——这个形式要能直接粘回 cat/rm。
+func TestEscapedIDFromLsCanBeUsedAsID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawName := "带\x1b[31m文件.md"
+	body := "---\ntitle: 怪名字\nwhen: 触发\n---\n\n正文\n"
+	if err := os.WriteFile(filepath.Join(gdir, rawName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// ls 文本输出打印的 id 是转义形式（JSON 的字符串天然转义，不在此列）。
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("ls 应成功: %d %s", code, errOut)
+	}
+	escapedID := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		escapedID = strings.Fields(line)[0]
+		break
+	}
+	if escapedID == "" {
+		t.Fatalf("ls 输出里应有一行记忆:\n%s", out)
+	}
+	if strings.Contains(escapedID, "\x1b") || !strings.Contains(escapedID, `\x1b`) {
+		t.Fatalf("ls 的 id 应是转义形式，实际 %q", escapedID)
+	}
+	// 这个转义形式直接当 id 用：cat 读得到。
+	code, out, errOut = runCLI(t, "", "cat", escapedID, "--scope", "global")
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 cat 到: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "怪名字") {
+		t.Fatalf("cat 应读出正文标题:\n%s", out)
+	}
+	// rm 同样认（先取 etag）。
+	etag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if etag == "" {
+		t.Fatalf("应能从 cat 输出里拿到 etag:\n%s", out)
+	}
+	code, _, errOut = runCLI(t, "", "edit", escapedID, "--scope", "global", "--etag", etag, "改过的正文")
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 edit: %d %s", code, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "cat", escapedID, "--scope", "global")
+	if code != 0 || !strings.Contains(out, "改过的正文") {
+		t.Fatalf("edit 后应能读回新正文: %d %s\n%s", code, errOut, out)
+	}
+	etag = ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	code, _, errOut = runCLI(t, "", "rm", escapedID, "--scope", "global", "--etag", etag)
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 rm: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(gdir, rawName)); !os.IsNotExist(err) {
+		t.Fatalf("rm 后文件应被删掉: %v", err)
+	}
+}
+
+// 转义还原后越界 / 非法的 id 仍是用法错误（2）：路径分隔符、点前缀、NUL。
+func TestUnescapedInvalidIDsAreUsageErrors(t *testing.T) {
+	setupRepo(t)
+	for _, id := range []string{`\x2f等等`, `\x2e\x2e`, `\x2este\stele-trash-x`, `\x00`, `x\x00y`} {
+		code, _, errOut := runCLI(t, "", "cat", "--scope", "global", id)
+		if code != 2 {
+			t.Fatalf("id %q 应 exit 2，实际 %d：%s", id, code, errOut)
+		}
+	}
+}
+
+// 只有控制字符且不存在的 id：报「记忆不存在」（1），不该被 slug 回退成 `.md` 报非法文件名。
+func TestControlOnlyMissingIDReportsNotFound(t *testing.T) {
+	setupRepo(t)
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", `\x1b`)
+	if code != 1 {
+		t.Fatalf("不存在的控制字符 id 应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.Contains(errOut, "非法文件名") {
+		t.Fatalf("应报记忆不存在，而不是非法文件名: %s", errOut)
+	}
+}
+
+// 错误信息里回显的 id 必须转义（转义形式还原后含控制字符，不能再原样打到 stderr）。
+// 直接调 mutationFailure：Windows 不允许文件名里带控制字符，做不出这样的文件。
+func TestMutationErrorsEscapeControlCharID(t *testing.T) {
+	home, work := setupRepo(t)
+	c := &ctx{store: store.New(home, work), errw: &bytes.Buffer{}, out: &bytes.Buffer{}}
+	id := "带\x1b[31m文件"
+	sc, err := c.store.Scope(store.KindGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"缺 etag", &store.ETagRequiredError{Current: "abc123"}, 2},
+		{"etag 不匹配", &store.ETagMismatchError{Current: "abc123"}, 1},
+		{"记忆不存在", store.ErrFileNotExists, 1},
+	}
+	for _, tc := range cases {
+		c.errw = &bytes.Buffer{}
+		code := c.mutationFailure(sc, id, "", tc.err)
+		if code != tc.code {
+			t.Fatalf("%s 应 exit %d，实际 %d", tc.name, tc.code, code)
+		}
+		got := c.errw.(*bytes.Buffer).String()
+		if strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+			t.Fatalf("%s 的报错里 id 应转义: %q", tc.name, got)
+		}
+	}
+	// 自动定位失败（writeTarget 的 case 0）：同样不能回显未转义的 id。
+	c.errw = &bytes.Buffer{}
+	if code := c.writeTargetProbe(id); code != 1 {
+		t.Fatalf("自动定位失败应 exit 1，实际 %d", code)
+	}
+	if got := c.errw.(*bytes.Buffer).String(); strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+		t.Fatalf("自动定位失败的报错里 id 应转义: %q", got)
+	}
+	// 写歧义（project/global 同名）：writeTarget 的报错也要转义。
+	c.errw = &bytes.Buffer{}
+	if code := c.mutationFailure(sc, id, "", &store.TitleExistsError{File: "带\x1b[31m文件.md", ETag: "abc"}); code != 1 {
+		t.Fatalf("同名冲突应 exit 1，实际 %d", code)
+	}
+	if got := c.errw.(*bytes.Buffer).String(); strings.ContainsAny(got, "\x1b") || !strings.Contains(got, `\x1b`) {
+		t.Fatalf("同名冲突的报错里文件名应转义: %q", got)
+	}
+}
+
+// 端到端复现评审的 P1：真实文件（文件名含 ESC）上用转义 id 跑 rm/edit，
+// stderr 不能出现裸 ESC。Windows 不允许控制字符文件名，跳过。
+func TestMutationErrorsEscapeControlCharIDCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawName := "带\x1b[31m文件.md"
+	if err := os.WriteFile(filepath.Join(gdir, rawName), []byte("---\ntitle: 怪\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escaped := `带\x1b[31m文件`
+	code, _, errOut := runCLI(t, "", "rm", "--scope", "global", escaped)
+	if code != 2 {
+		t.Fatalf("缺 etag 应 exit 2，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("rm 报错里的 id 应转义: %q", errOut)
+	}
+	code, _, errOut = runCLI(t, "", "edit", escaped, "--scope", "global", "--etag", "deadbeefdead", "新正文")
+	if code != 1 {
+		t.Fatalf("etag 不匹配应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("edit 报错里的 id 应转义: %q", errOut)
+	}
+}
+
+// writeTargetProbe 走一次「自动定位失败」的路径（不带 --scope，id 不存在），
+// 返回退出码，stderr 留在 c.errw 里供断言。
+func (c *ctx) writeTargetProbe(id string) int {
+	sc, _, _, code := c.writeTarget(id, "", false)
+	if code != 0 {
+		return code
+	}
+	_ = sc
+	return 0
+}
+
+// 报错里的文件名也要转义：cat 的「记忆不存在」与 ls/find 的「读取失败」。
+func TestErrorPathsEscapeControlCharNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// cat 缺失：带控制字符的 id
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", "no\x1b[31msuch")
+	if code != 1 {
+		t.Fatalf("缺失条目应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("cat 缺失提示里的 id 应转义: %q", errOut)
+	}
+	// ls/find 读取失败：带控制字符的文件名（chmod 000 后不可读）
+	bad := filepath.Join(gdir, "u\x1b[31m.md")
+	if err := os.WriteFile(bad, []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(bad, 0o600) }()
+	if os.Geteuid() == 0 {
+		t.Skip("root 仍能读 000 文件，无法触发读取失败")
+	}
+	for _, args := range [][]string{{"ls", "--scope", "global"}, {"find", "t", "--scope", "global"}} {
+		code, _, errOut := runCLI(t, "", args...)
+		if code == 0 {
+			t.Fatalf("%v 有读不动的文件时不该 exit 0", args)
+		}
+		if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+			t.Fatalf("%v 的读取失败提示应转义: %q", args, errOut)
+		}
+	}
+}
+
+// rules status 不接受 --dry-run（只有 install|uninstall 收），与 skill 一致是用法错误。
+func TestRulesStatusRejectsDryRun(t *testing.T) {
+	setup(t)
+	code, _, errOut := runCLI(t, "", "rules", "status", "--dry-run", "--agents-file", filepath.Join(t.TempDir(), "AGENTS.md"))
+	if code != 2 {
+		t.Fatalf("rules status --dry-run 应 exit 2，实际 %d：%s", code, errOut)
+	}
+	if !strings.Contains(errOut, "dry-run") && !strings.Contains(errOut, "未知") && !strings.Contains(errOut, "flag") {
+		t.Fatalf("报错应说清不收 --dry-run: %s", errOut)
+	}
+}

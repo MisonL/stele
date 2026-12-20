@@ -30,9 +30,11 @@ func (c *ctx) printHelp() {
   stele find <关键词...> [--scope all] [--limit 8] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--push] [--remote <url>] [--dry-run] [--json]   # 把 global 记忆同步到私有 git 仓库
-  stele rules install|uninstall [--dry-run] [--agents-file P]  # 管理全局主档里的规则段（status 只读）
+  stele clean [--scope all|project|global] [--dry-run] [--json]  # 清掉崩溃残留（默认 all；只删两种前缀的普通文件）
+  stele rules install|uninstall [--dry-run] [--agents-file P]  # 管理全局主档里的规则段
+  stele rules status [--agents-file P] [--json]
   stele skill install|uninstall [--dry-run] [--json]          # 管理 Agent skill（内容随二进制内嵌）
-  stele skill status [--json]  |  stele rules status [--agents-file P]
+  stele skill status [--json]
   stele version
 
 作用域:

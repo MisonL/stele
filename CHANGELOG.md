@@ -2,19 +2,67 @@
 
 ## [Unreleased]
 
+### Added
+
+- `stele clean`：清掉崩溃或强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`）。
+  `doctor` 会报出这类残留并说「确认无正在进行的写入后可删」，但 `stele` 的命令都不收
+  点开头的名字——以前只能手工 `rm`。现在在目录锁内只删这两种前缀的普通文件（不碰
+  `.stele.lock`、不跟随软链、目录不存在时不建目录），`--dry-run` 只列不删，
+  `--json` 给出 `dry_run` 与 `removed`（scope/file/kind/size）。SKILL.md 也加了一行
+  指引，升级后跑一次 `stele skill install` 让已装 skill 跟上（`stele skill status` 会
+  提示 current:false）。
+
 ### Fixed
 
+- `stele sync` 会把仓库暂存区里**预先 `git add` 的无关文件**一起提交：`git add` 只加扫描
+  清单，但随后的 `git commit` 提交整个暂存区——未扫描的内容（比如手工放进 global 目录
+  的文件）绕过了密钥扫描与「显式清单」的承诺。现在用独立的临时索引从 HEAD 起头、只加
+  扫描清单再提交，提交后把真实索引里对应路径对齐到新 HEAD；用户自己暂存的其它内容原样
+  留在暂存区。
+- `stele sync` 会跟随并提交软链：`ls` 与写路径都把软链当作非记忆，sync 的扫描却用
+  `os.ReadFile` 直接读穿了它，`git ls-files -s` 里出现 `120000` 的软链条目，悬空软链还会
+  让 sync 以「读不动」失败。现在扫描跳过非普通文件（与 `ls` 同口径）；`.gitignore`
+  是软链或目录时拒绝改写（不写穿到软链指向的文件）。
+- `stele sync` 的扫描清单里读不动文件时的报错路径不变（仍然点名并 exit 1）。
+- `stele sync --dry-run` 跳过 `.gitignore` 非普通文件的检查：真跑会因 `.gitignore`
+  是软链/目录硬失败，dry-run 却报「将提交」（假绿）。检查移到 dry-run 返回之前。
+- `stele sync` 与 `ls` 口径对齐：保留名（`MEMORY.md` 等）不再被扫描/提交（此前 ls
+  看不见它，sync 却会因里面的密钥让整个同步失败）。
+- `stele sync` 不提交已删记忆的删除：`rm` 或改名后旧路径永远留在同步仓库里，工作区
+  显示 ` D`。现在对「已跟踪且磁盘上已不存在」的 `.md` 做 `git rm --cached` 并一起提交
+  （用户暂存区里的其它路径不动）。
+- `ls`/`find` 打印带控制字符的文件名时会转成 `\xNN`（防终端注入），但那个形式当 id 用
+  会被拒（「文件名不能包含路径分隔符」）——照着列表粘进 `cat` 的用户会撞一句看不懂的错。
+  现在 id 里认 `\xNN` 转义（十六进制大小写都认），列表里显示的形式可以直接粘回
+  `cat`/`edit`/`rm`；错误信息里回显的 id 仍按转义形式打印。还原后越界的 id（`\x2f`→`/`、
+  `\x2e\x2e`、`\x00` 等）照旧是用法错误（exit 2）。
+- 标题首尾带单引号时引号会被永久吞掉：`add --title "'abc'"` 写成 `title: 'abc'`（没加引号），
+  读的时候按 YAML 单引号标量剥成 `abc`，`edit` 一写回就落成 `title: abc`。现在这类值用
+  双引号包住（`title: "'abc'"`），写出去、读回来、再写回都不变。
+- 已存在的记忆目录权限不会被收紧：`Scope.Ensure` 只 `MkdirAll(0700)`，目录已存在时原样
+  保留（比如手工建成的 0755），与 SECURITY/DESIGN 承诺的 0700 不符。现在写入时会把已存在
+  的目录收紧到 0700（不是自己的目录改不动就跳过）；`doctor` 新增 `dir_perm` 提示级问题。
+- 非 UTF-8 的输入会被原字节写进磁盘：`ls --json` / `cat --json` 又替换成 U+FFFD，同一份
+  记忆两个样子（往返对不上）。`add` / `edit` 现在在入口拒绝非 UTF-8 的 `--title`、`--when`
+  与正文（退出码 2，不落盘）。
+- `add --when ""` 会静默成功：给了空串就绕过了「`--when` 或 `--no-when`」的显式决定，落成
+  的文件没有 `when`（`edit --when ""` 本来就是用法错误）。现在 `add` 的空 `--when` 也是
+  用法错误（退出码 2），并在报错里说明不需要就用 `--no-when`。
 - `stele find` 用单个汉字查询恒为空结果（exit 0）：文档侧只索引整串与二元组，查询
-  「审」时那个字不在任何字段的 token 集里。现在 CJK 段同时索引单字（查询 ≥2 字时
-  的 token 不变，行为与分数不受影响）。
+  「审」时那个字不在任何字段的 token 集里。现在**文档侧**额外索引单字，**查询侧**仍是
+  整串与二元组（单字查询本身就是一个单字段）：≥2 字查询的 token、命中集合与分数与以前
+  完全一致。
 - `stele add --json` 不输出跨作用域同名提醒（文本模式会打到 stderr）——只差一行提前
   return。现在 `--json` 下同样把提醒写到 stderr，stdout 仍是纯 JSON。
 - 文档口径对齐实现：`--when` 在 `add` 里不是可选而是「`--when` 或 `--no-when`」二选一；
-  `--dry-run` 只属于 `skill`/`rules` 的 `install|uninstall`（`status` 不收，此前文档
-  写成整组可用）；`stele help` 的退出码补上 `3`（输出写失败，与 ADR 0005 一致）；
-  `doctor` 的阻断与提示级按实际 kind 列清（此前把提示级的缺 when、文件名不规范写进了
-  阻断）；内嵌 `SKILL.md` 的小标题与实际条目数对齐；README 写明 `cat` 的正文原样输出、
-  控制字符转义只作用于标题/when/文件名/提示行。
+  在 `skill`/`rules` 子命令内，`--dry-run` 只属于 `install|uninstall`（`status` 不收，
+  此前文档写成整组可用；`sync` 与 `install.sh` 另有自己的 `--dry-run`）；`stele help`
+  的退出码补上 `3`（输出写失败，与 ADR 0005 一致）；`doctor` 的阻断与提示级按实际 kind
+  列清（此前把提示级的缺 when、文件名不规范写进了阻断）；内嵌 `SKILL.md` 的小标题与
+  实际条目数对齐；README 写明 `cat` 的正文原样输出（控制字符只在标题/when/文件名/列表
+  与错误提示里转成 `\xNN`）。
+- `cat` 的「记忆不存在」与 `ls`/`find` 的「读取失败」把原始文件名直接拼进报错：文件名
+  里带 ESC 等控制字符时会原样进 stderr（终端注入）。现在这几处也过 `displayName`。
 
 ## [0.5.3] - 2026-12-19
 

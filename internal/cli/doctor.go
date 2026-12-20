@@ -18,12 +18,6 @@ const (
 	hugeMemoryBytes = 32 * 1024
 )
 
-// trashPrefix 是改名过程中旧文件的临时前缀（List 会跳过点文件）。
-const trashPrefix = ".stele-trash-"
-
-// tmpPrefix 是原子写过程中临时文件的前缀：进程在 rename 之前被强杀会留下它。
-const tmpPrefix = ".stele-tmp-"
-
 type doctorIssue struct {
 	Scope    string `json:"scope"`
 	File     string `json:"file"`
@@ -48,6 +42,9 @@ var advisoryKinds = map[string]bool{
 	// 但这不是「记忆坏了」——报出来让人修权限即可，不该让 doctor 恒红。
 	"unreadable":     true,
 	"dir_unreadable": true,
+	// 目录权限过宽（本机其他用户可读）：写操作会把已存在的目录收紧回 0700，
+	// 这里报出来让人知道该 chmod；但数据本身没坏，不该让体检恒红。
+	"dir_perm": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -164,6 +161,10 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	} else if !fi.IsDir() {
 		report(sc.Dir, "dir_unreadable", "记忆目录路径不是目录")
 		return issues, nil
+	} else if store.PermIsPOSIX && fi.Mode().Perm()&0o077 != 0 {
+		// SECURITY/DESIGN 承诺记忆目录是 0700；与 tightenDirMode 共用同一平台判断。
+		report(sc.Dir, "dir_perm", fmt.Sprintf("目录权限过宽（%04o）：本机其他用户可读；建议 chmod 700 %s（下次写入也会自动收紧）",
+			fi.Mode().Perm(), sc.Dir))
 	}
 	res, err := sc.ListDetailed()
 	if err != nil {
@@ -184,12 +185,17 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			if de.IsDir() {
 				continue
 			}
-			if strings.HasPrefix(de.Name(), trashPrefix) {
-				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
+			// 与 stele clean 同口径：只有普通文件才算改名/原子写残留。软链、FIFO 这些
+			// 不是 stele 的中间态，clean 不会动它们——报了又说「clean 会清掉」就是假话。
+			if !de.Type().IsRegular() {
 				continue
 			}
-			if strings.HasPrefix(de.Name(), tmpPrefix) {
-				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
+			if strings.HasPrefix(de.Name(), store.TrashPrefix) {
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
+				continue
+			}
+			if strings.HasPrefix(de.Name(), store.TmpPrefix) {
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
