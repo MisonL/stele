@@ -192,6 +192,23 @@ assert_contains "$out" "三段式" "四段式的报错应说清版本号格式�
 set -e
 ok "release-notes：拒绝非三段式版本号"
 
+# ---- 5. check-release-version.sh（release 工作流的版本守卫）----
+./scripts/check-release-version.sh 0.5.5 >/dev/null 2>&1 || die "三段式版本号应通过"
+set +e
+out=$(./scripts/check-release-version.sh 0.6.0-rc.1 2>&1); rc=$?
+[ $rc -eq 2 ] || die "预发布 tag 应 exit 2（实际 $rc）"
+assert_contains "$out" "三段式" "预发布应说清版本号格式"
+out=$(./scripts/check-release-version.sh 0.6.0+build 2>&1); rc=$?
+[ $rc -eq 2 ] || die "构建元数据应 exit 2"
+out=$(./scripts/check-release-version.sh 0.6 2>&1); rc=$?
+[ $rc -eq 2 ] || die "两段式应 exit 2"
+out=$(./scripts/check-release-version.sh 0.6.0.1 2>&1); rc=$?
+[ $rc -eq 2 ] || die "四段式应 exit 2"
+out=$(./scripts/check-release-version.sh '' 2>&1); rc=$?
+[ $rc -eq 2 ] || die "空版本号应 exit 2"
+set -e
+ok "check-release-version：只放三段式数字，预发布/构建元数据明确拒绝"
+
 # --file：写到指定文件并在 stdout 打印路径（CI 的 body_path 用法）。
 notes_file=$(./scripts/release-notes.sh "v$new1" --file "$WORK/release-notes.md")
 [ "$notes_file" = "$WORK/release-notes.md" ] || die "--file 应打印写入的路径"

@@ -31,10 +31,13 @@ scripts/bump.sh --tag-current    # 只把「已切版待发布」的当前版本
 **tag**：`vMAJOR.MINOR.PATCH` annotated tag，永不移动或复用；
 `git push --follow-tags` 让 CI 的 release 工作流出产物。
 
-**预发布（`-rc.1` 这类）暂不支持**：`bump.sh`、`release-notes.sh`、`changelog-audit.sh`
-都只认三段式数字，`release` 工作流第一步也会明确拒绝非三段式 tag（否则会在「提取发布
-说明」一步以看不懂的错失败）。要支持预发布，得先把这三处与 SemVer 预发布序一起改，
-并给 CHANGELOG/Release 的段名规则补测试。
+**预发布（`-rc.1` 这类）暂不支持**：`bump.sh` 与 `release-notes.sh` 只接受三段式数字；
+`changelog-audit.sh` 不校验版本格式（只做字符串比对，预发布段会被段名正则忽略，既不参与
+待发布判断也不参与 tag 配对）；`release` 工作流有一个独立的版本校验步骤（
+`scripts/check-release-version.sh`），在编译前就明确拒绝非三段式 tag——放在最前面是为了
+更早、且把原因指向本 ADR，而不是在后面的步骤以另一种错失败。要支持预发布，得把这三处
+与 SemVer 预发布序一起改，并给 CHANGELOG/Release 的段名规则与 `check-release-version.sh`
+补测试。
 
 **一致性审计**：`scripts/changelog-audit.sh` 校验三方（版本号 / CHANGELOG / tag），
 `make release-check` 内嵌调用。版本生命周期四种合法状态：开发中、待发布

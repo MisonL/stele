@@ -27,19 +27,9 @@ jobs:
           cache: false
       - name: 版本号必须三段式数字（预发布暂不支持）
         run: |
-          # tag 是 v*，任何 v0.6.0-rc.1 也会触发本工作流；release-notes 只认三段式，
-          # 不先拦的话会在「提取发布说明」一步红，报错也看不懂。
-          ver="${GITHUB_REF_NAME#v}"
-          case "$ver" in
-            *[!0-9.]*|.*|*.|*..*|"")
-              printf 'release: tag %s 的版本号不是三段式数字（预发布/构建元数据暂不支持，见 ADR 0006）\n' "$GITHUB_REF_NAME" >&2
-              exit 2
-              ;;
-          esac
-          printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
-            printf 'release: 版本号 %s 不是三段式数字\n' "$ver" >&2
-            exit 2
-          }
+          # tag 是 v*，任何 v0.6.0-rc.1 也会触发本工作流。放在最前面是为了「更早 +
+          # 明确指向 ADR」：release-notes 只认三段式，不先拦会在后面以另一种错失败。
+          scripts/check-release-version.sh "${GITHUB_REF_NAME#v}"
       - name: 发版前自检（tag 与 CHANGELOG、代码版本一致）
         run: |
           make version
