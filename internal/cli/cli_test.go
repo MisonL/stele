@@ -1304,3 +1304,31 @@ func TestRulesStatusRejectsDryRun(t *testing.T) {
 		t.Fatalf("报错应说清不收 --dry-run: %s", errOut)
 	}
 }
+
+// cat 读不动的文件（chmod 000 且文件名含 ESC）时，OS 错误的原始路径也不能把裸 ESC
+// 打进 stderr。
+func TestCatUnreadableEscapesOSErrorPath(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同（Windows / root）")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(gdir, "u\x1b[31m.md")
+	if err := os.WriteFile(bad, []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(bad, 0o600) }()
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", "u\x1b[31m")
+	if code != 1 {
+		t.Fatalf("读不动应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("OS 错误里的路径也要转义: %q", errOut)
+	}
+}

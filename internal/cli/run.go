@@ -158,12 +158,12 @@ func (c *ctx) noteNoProject() {
 }
 
 func (c *ctx) fail(format string, a ...any) int {
-	fmt.Fprintf(c.errw, "错误: "+format+"\n", a...)
+	fmt.Fprintf(c.errw, "错误: %s\n", stderrSafe(fmt.Sprintf(format, a...)))
 	return 1
 }
 
 func (c *ctx) usage(format string, a ...any) int {
-	fmt.Fprintf(c.errw, "错误: "+format+"\n", a...)
+	fmt.Fprintf(c.errw, "错误: %s\n", stderrSafe(fmt.Sprintf(format, a...)))
 	fmt.Fprintln(c.errw, "用 stele help 查看用法")
 	return 2
 }

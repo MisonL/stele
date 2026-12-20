@@ -71,6 +71,28 @@ func displayName(s string) string {
 	return b.String()
 }
 
+// stderrSafe 把控制字符转成可见形式，保留换行与制表符（错误里的多行上下文要能读）。
+// CLI 的报错一律过它：错误信息里可能嵌着文件名或 OS 返回的原始路径，裸控制字节进终端
+// 就是注入入口（例如 open .../u\x1b[31m.md: permission denied）。
+func stderrSafe(s string) string {
+	if !guard.HasControlChar(s) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			b.WriteRune(r)
+			continue
+		}
+		if guard.IsControlRune(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func (c *ctx) runLs(argv []string, footer bool) int {
 	p, err := parseFlags(flagSpec{"scope": true, "json": false}, argv)
 	if err != nil {
