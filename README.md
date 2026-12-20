@@ -160,9 +160,10 @@ when: 涉及生产发布或上线交接时触发
 输出里给出可直接粘贴的命令）：
 
 ```sh
-ln -sfn ~/.agents/AGENTS.md ~/.codex/AGENTS.md    # Codex CLI
-ln -sfn ~/.agents/AGENTS.md ~/.dsh/AGENTS.md      # dsh / dsh-tui
-printf '@~/.agents/AGENTS.md\n' >> ~/.claude/CLAUDE.md   # Claude Code（已存在就编辑，别重复追加）
+mkdir -p ~/.codex ~/.dsh ~/.claude                      # 新机器上这些目录可能还不存在
+ln -sfn ~/.agents/AGENTS.md ~/.codex/AGENTS.md          # Codex CLI
+ln -sfn ~/.agents/AGENTS.md ~/.dsh/AGENTS.md            # dsh / dsh-tui
+printf '@~/.agents/AGENTS.md\n' >> ~/.claude/CLAUDE.md  # Claude Code（已存在就编辑，别重复追加）
 ```
 
 新机器上只装 `stele` 而不建这些入口时，Codex / dsh / Claude Code 读不到规则段
