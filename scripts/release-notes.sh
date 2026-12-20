@@ -28,13 +28,28 @@ if [ "${1:-}" = "--file" ]; then
 fi
 [ $# -eq 0 ] || usage
 
-# 版本号必须是三段式数字（X.Y.Z）。它会被当成 awk 的正则传进去（'^## \[0\.5\.2\]'），
+# 版本号必须是三段式数字。它会被当成 awk 的正则传进去（'^## \[0\.5\.2\]'），
 # 不校验的话 '.*' 会匹配到任意一段——「这版的发布说明」会变成另一个版本的。
-# 用正则而不是 IFS=. 切分：shell 会把 0.5.2. 的尾空段丢掉，于是尾点也能过。
-if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-  printf 'release-notes: 版本号必须是三段式数字（如 0.5.2），收到 %s\n' "$VERSION" >&2
+# 逐段校验：只允许数字，每段非空，正好三段。
+old_ifs=$IFS
+IFS=.
+set -f
+# shellcheck disable=SC2086
+set -- $VERSION
+IFS=$old_ifs
+set +f
+[ $# -eq 3 ] || {
+  printf 'release-notes: 版本号必须是三段式（如 0.5.2），收到 %s\n' "$VERSION" >&2
   exit 2
-fi
+}
+for seg in "$@"; do
+  case "$seg" in
+    '' | *[!0-9]*)
+      printf 'release-notes: 版本号必须是三段式数字（如 0.5.2），收到 %s\n' "$VERSION" >&2
+      exit 2
+      ;;
+  esac
+done
 
 CHANGELOG="$HERE/CHANGELOG.md"
 [ -f "$CHANGELOG" ] || { echo "release-notes: 找不到 CHANGELOG.md" >&2; exit 1; }

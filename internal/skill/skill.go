@@ -409,7 +409,7 @@ func installLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 		case rerr != nil:
 			rep.Action = "skipped"
 			rep.Detail = "已存在软链但读不出目标，未改动"
-		case samePath(absLinkTarget(rep.Path, target), l.Canonical):
+		case samePath(target, l.Canonical):
 			rep.Action, rep.Mode = "unchanged", "link"
 		default:
 			// 指向别处的软链是用户自己建的：不接管，也不删。
@@ -481,7 +481,7 @@ func uninstallLink(l Layout, dir string, dryRun bool) (LinkReport, error) {
 		return rep, fmt.Errorf("检查 %s 失败: %w", rep.Path, err)
 	case fi.Mode()&os.ModeSymlink != 0:
 		target, rerr := os.Readlink(rep.Path)
-		if rerr != nil || !samePath(absLinkTarget(rep.Path, target), l.Canonical) {
+		if rerr != nil || !samePath(target, l.Canonical) {
 			rep.Action = "skipped"
 			rep.Detail = "软链不是指向 stele 的规范目录，未改动"
 			return rep, nil
@@ -567,7 +567,7 @@ func statusLink(l Layout, dir string) (LinkReport, error) {
 		switch {
 		case rerr != nil:
 			rep.Action, rep.Detail = "skipped", "软链读不出目标"
-		case !samePath(absLinkTarget(rep.Path, target), l.Canonical):
+		case !samePath(target, l.Canonical):
 			rep.Action, rep.Detail = "skipped", fmt.Sprintf("软链指向 %s，不是 stele 的规范目录", target)
 		default:
 			if _, serr := os.Stat(filepath.Join(l.Canonical, FileName)); os.IsNotExist(serr) {
@@ -657,36 +657,12 @@ func isSymlink(p string) bool {
 // 只在 Windows 上折叠大小写：macOS 默认大小写不敏感，但 APFS 可以建成大小写
 // 敏感卷，那里把不同路径认成同一个会导致删错东西。比较不上时卸载只会跳过并说明，
 // 这个方向上的错是安全的。
-// absLinkTarget 把 readlink 读到的目标变成绝对路径：相对目标按链接所在目录
-// 解析（`ln -s ../../../canon/stele ~/.claude/skills/stele` 是常见写法）。
-func absLinkTarget(link, target string) string {
-	if !filepath.IsAbs(target) {
-		return filepath.Clean(filepath.Join(filepath.Dir(link), target))
-	}
-	return filepath.Clean(target)
-}
-
-// samePath 比较两个路径是否指向同一处：绝对化、Clean、尽量解析软链。
-// 以前只做字符串比较——相对软链（哪怕指向同一目录）会被当成「指向别处」，
-// status/uninstall 就跳过它，留下一个删不掉的链接。
 func samePath(a, b string) bool {
-	ca, cb := resolvePath(a), resolvePath(b)
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
-}
-
-// resolvePath 归一化路径：绝对化 → Clean → 能解析软链就解析（目标可能还不存在）。
-func resolvePath(p string) string {
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	p = filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = filepath.Clean(resolved)
-	}
-	return p
 }
 
 func installMessage(res Result) string {
