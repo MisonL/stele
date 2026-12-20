@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stele/internal/guard"
+	"stele/internal/store"
 )
 
 // syncTimeout 给每条 git 子命令设上限：本地操作远小于这个值，
@@ -71,6 +72,8 @@ func (c *ctx) runSync(argv []string) int {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return c.fail("创建全局目录失败: %v", err)
 		}
+		// 已存在的目录也收紧到 0700（与 add/edit/rm 的写路径同一承诺）。
+		store.TightenDirMode(dir)
 	}
 
 	// 2. 没仓库就初始化，并忽略锁文件与临时文件。

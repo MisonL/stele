@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"stele/internal/guard"
@@ -168,8 +167,8 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	} else if !fi.IsDir() {
 		report(sc.Dir, "dir_unreadable", "记忆目录路径不是目录")
 		return issues, nil
-	} else if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
-		// SECURITY/DESIGN 承诺记忆目录是 0700；Windows 的权限位不是 POSIX 模式。
+	} else if store.PermIsPOSIX && fi.Mode().Perm()&0o077 != 0 {
+		// SECURITY/DESIGN 承诺记忆目录是 0700；与 tightenDirMode 共用同一平台判断。
 		report(sc.Dir, "dir_perm", fmt.Sprintf("目录权限过宽（%04o）：本机其他用户可读；建议 chmod 700 %s（下次写入也会自动收紧）",
 			fi.Mode().Perm(), sc.Dir))
 	}

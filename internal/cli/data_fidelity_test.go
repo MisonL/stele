@@ -167,3 +167,130 @@ func TestAddRejectsEmptyWhen(t *testing.T) {
 		t.Fatalf("--no-when 应可写: %d %s", code, errOut)
 	}
 }
+
+// edit 的 --title / --when / --stdin 正文同样拒绝非 UTF-8（与 add 同口径）。
+func TestEditRejectsInvalidUTF8Input(t *testing.T) {
+	home, _ := setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "好的", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("add 失败: %s", errOut)
+	}
+	gdir := filepath.Join(home, "global")
+	before, err := os.ReadFile(filepath.Join(gdir, "好的.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := ""
+	_, out, _ := runCLI(t, "", "cat", "好的", "--scope", "global")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	bad := "t\xffz"
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"title", []string{"edit", "好的", "--scope", "global", "--etag", etag, "--title", bad}},
+		{"when", []string{"edit", "好的", "--scope", "global", "--etag", etag, "--when", bad}},
+		{"body", []string{"edit", "好的", "--scope", "global", "--etag", etag, "正文\xff"}},
+	}
+	for _, tc := range cases {
+		code, _, errOut := runCLI(t, "", tc.args...)
+		if code != 2 {
+			t.Fatalf("edit %s 含无效字节应 exit 2，实际 %d：%s", tc.name, code, errOut)
+		}
+		if !strings.Contains(errOut, "UTF-8") {
+			t.Fatalf("edit %s 的报错应说清是 UTF-8: %s", tc.name, errOut)
+		}
+	}
+	// --stdin 也要拒。
+	code, _, errOut := runCLI(t, "正文\xff", "edit", "好的", "--scope", "global", "--etag", etag, "--stdin")
+	if code != 2 || !strings.Contains(errOut, "UTF-8") {
+		t.Fatalf("edit --stdin 含无效字节应 exit 2 并报 UTF-8，实际 %d：%s", code, errOut)
+	}
+	after, _ := os.ReadFile(filepath.Join(gdir, "好的.md"))
+	if string(after) != string(before) {
+		t.Fatalf("非法输入不该改动文件:\n%s", after)
+	}
+}
+
+// edit / rm / sync 这些写路径也要收紧已存在目录的权限（不只 add）。
+func TestEditAndRemoveTightenDirMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 权限位不是 POSIX 模式")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(gdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "权限", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("add 失败: %s", errOut)
+	}
+	// add 已收紧到 0700；手动放宽，再分别用 edit / rm 验证各自会收紧。
+	for _, step := range []string{"edit", "rm"} {
+		if err := os.Chmod(gdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, out, _ := runCLI(t, "", "cat", "权限", "--scope", "global")
+		etag := ""
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "etag: ") {
+				etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+			}
+		}
+		var code int
+		var errOut string
+		if step == "edit" {
+			code, _, errOut = runCLI(t, "", "edit", "权限", "--scope", "global", "--etag", etag, "新正文")
+		} else {
+			code, _, errOut = runCLI(t, "", "rm", "权限", "--scope", "global", "--etag", etag)
+		}
+		if code != 0 {
+			t.Fatalf("%s 失败: %d %s", step, code, errOut)
+		}
+		fi, err := os.Stat(gdir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o700 {
+			t.Fatalf("%s 后目录权限应收紧到 0700，实际 %04o", step, fi.Mode().Perm())
+		}
+	}
+}
+
+// 作用域目录本身是软链时：写入收紧的是软链指向的真实目录（os.Stat/Chmod 跟随软链）。
+func TestSymlinkedScopeDirTightened(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	home, _ := setupRepo(t)
+	real := filepath.Join(home, "real-global")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "global")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "软链目录", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("add 失败: %s", errOut)
+	}
+	fi, err := os.Stat(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("软链指向的目录应收紧到 0700，实际 %04o", fi.Mode().Perm())
+	}
+	if li, err := os.Lstat(link); err != nil || li.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("作用域目录本身应仍是软链: %v", li)
+	}
+}
