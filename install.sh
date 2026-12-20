@@ -71,6 +71,22 @@ rules_target() {
 
 # 卸载时挑一个**真的支持某个子命令**的二进制：仓库里可能留着旧构建，机器上装的
 # 也可能太老。按候选逐个探测（status 都只读；不认识该子命令的老版本会 exit 2）。
+# harness_residue <落点目录>：该 harness 落点是否还有 stele 装的残留。
+# 我们放的要么是指向规范目录（…/skills/stele）的软链，要么是复制目录（里面有 SKILL.md）；
+# 指向别处的软链是用户自己的，不算残留（提示他删自己的链接是误导），也不算「已卸干净」的
+# 反例——它本来就不是我们装的。
+harness_residue() {
+  _hr_path="$1/stele"
+  if [ -L "$_hr_path" ]; then
+    _hr_target=$(readlink "$_hr_path" 2>/dev/null || true)
+    case "$_hr_target" in
+      */skills/stele) return 0 ;;
+    esac
+    return 1
+  fi
+  [ -f "$_hr_path/SKILL.md" ]
+}
+
 # probe_target <子命令> <候选...>：按给定顺序挑一个真支持该子命令的二进制。
 # 退出码 2 才是「不认识这个子命令」；0/1 都算支持（1 可能是 HOME 未设置之类的
 # 运行错误，那要让真正的卸载命令报出真原因，而不是误报「找不到」）。
@@ -118,11 +134,11 @@ if [ "$UNINSTALL" -eq 1 ]; then
   else
     # 没有支持 skill 子命令的二进制（用户先删了程序，或装的是太老的版本）：
     # 只能提示手工清理。
-    if [ -e "$SKILL_DIR/SKILL.md" ] || [ -L "$CLAUDE_SKILLS/stele" ] || [ -L "$CODEX_SKILLS/stele" ]; then
+    if [ -e "$SKILL_DIR/SKILL.md" ] || harness_residue "$CLAUDE_SKILLS" || harness_residue "$CODEX_SKILLS"; then
       UNINSTALL_LEFT=1
     fi
     say "  找不到支持 skill 子命令的 stele 二进制，请手动删除 $SKILL_DIR/SKILL.md"
-    say "  以及 $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两条软链"
+    say "  以及 $CLAUDE_SKILLS/stele、$CODEX_SKILLS/stele 两处接入口（软链或复制目录）"
   fi
   say "- 保留：$BIN_DIR/stele 与 ~/.stele（记忆在里面，需要彻底清理时手动删）"
   if [ "$UNINSTALL_LEFT" -ne 0 ]; then

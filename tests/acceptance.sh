@@ -82,7 +82,7 @@ cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
 step=0
 # 步骤总数按脚本里以 say " 开头的行数算：加一步不用再手工改分母（之前写死 9，
 # 加了一步后打出「10/9」）。
-STEPS=$(grep -c '^say "' "$0" || true)
+STEPS=$(grep -cE '^[[:space:]]*say "' "$0" || true)
 say() { step=$((step + 1)); printf '\n== %d/%s %s ==\n' "$step" "$STEPS" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
@@ -192,7 +192,12 @@ RC=0
 grep -q 'stele:start' "$FAKE/.agents/AGENTS.md" || die "卸载失败时不该改动主档"
 ( cd "$BUILD" && HOME="$FAKE" STELE_BIN_DIR="$FAKE/.local/bin" ./install.sh --uninstall > /dev/null ) \
   || die "收尾卸载失败"
-printf '  找到残留时 exit %s，主档未被动，随后正常卸载成功\n' "$RC"
+# 真没东西可卸（空 HOME、没有二进制）时仍是 exit 0。
+EMPTY_HOME="$WORK/empty-home"
+mkdir -p "$EMPTY_HOME"
+( cd "$WORK/nobin" && HOME="$EMPTY_HOME" STELE_BIN_DIR="$WORK/emptybin" ./install.sh --uninstall > /dev/null 2>&1 ) \
+  || die "没有任何残留时 --uninstall 应 exit 0"
+printf '  找到残留时 exit %s，主档未被动，随后正常卸载成功；空 HOME 卸载 exit 0\n' "$RC"
 
 say "dry-run 回退：装好的二进制太老时用仓库里的构建"
 # dry-run 不执行安装步骤，$BIN_DIR 里可能还留着老的（不支持 rules/skill 的）版本。

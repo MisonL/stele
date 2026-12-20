@@ -677,16 +677,38 @@ func samePath(a, b string) bool {
 	return ca == cb
 }
 
-// resolvePath 归一化路径：绝对化 → Clean → 能解析软链就解析（目标可能还不存在）。
+// resolvePath 归一化路径：绝对化 → Clean → 能解析软链就解析。
+//
+// 尾部可能已经不存在（uninstall 先删掉规范目录，再去比较 harness 落点的软链目标）：
+// 这时从最长存在的祖先解析软链，再把剩余后缀接回去。否则别名路径（HOME 本身是软链）
+// 会因为 EvalSymlinks 失败退回词法路径，卸载时认不出自己的链接而留下悬空软链。
 func resolvePath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
 	p = filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = filepath.Clean(resolved)
+	cur := p
+	var suffix []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolved}, reverseStrings(suffix)...)
+			return filepath.Clean(filepath.Join(parts...))
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
 	}
-	return p
+}
+
+func reverseStrings(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[len(in)-1-i] = s
+	}
+	return out
 }
 
 func installMessage(res Result) string {

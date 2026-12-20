@@ -1006,3 +1006,80 @@ func TestUninstallOfFreshInstallRemovesEmptyFile(t *testing.T) {
 		t.Fatalf("文案应说清是移除: %q", res.Message)
 	}
 }
+
+// 原本就存在的 0 字节主档：安装会留备份，卸载应把它还原成 0 字节文件（而不是删掉）；
+// 软链主档的 0 字节目标也不能被删掉。
+func TestUninstallKeepsPreExistingEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatalf("install 失败: %v", err)
+	} else if res.Backup == "" {
+		t.Fatal("原本存在的 0 字节主档也应写备份")
+	}
+	if res, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatalf("uninstall 失败: %v", err)
+	} else if strings.Contains(res.Message, "删除") {
+		t.Fatalf("原本存在的空主档不该被删: %q", res.Message)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("卸载后空主档应还在: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("卸载后应还原为 0 字节，实际 %q", got)
+	}
+}
+
+// 软链主档指向一个 0 字节文件：卸载后软链还在，目标也还在。
+func TestUninstallKeepsSymlinkToEmptyFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.md")
+	if err := os.WriteFile(real, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.Symlink(real, path); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatalf("install 失败: %v", err)
+	}
+	if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatalf("uninstall 失败: %v", err)
+	}
+	if li, err := os.Lstat(path); err != nil || li.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("主档软链应保留: %v %v", li, err)
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Fatalf("软链目标 0 字节文件应保留: %v", err)
+	}
+}
+
+// 备份是软链（指向普通文件）也要拒：Lstat 不认软链为普通文件。
+func TestApplyRejectsSymlinkBackup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.txt")
+	if err := os.WriteFile(other, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path+".bak-stele"); err != nil {
+		t.Skipf("本机不能建软链: %v", err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, true); err == nil || !strings.Contains(err.Error(), "不是普通文件") {
+		t.Fatalf("软链备份应被拒，实际: %v", err)
+	}
+}

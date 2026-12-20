@@ -958,7 +958,7 @@ func TestRelativeSymlinkToCanonicalIsRecognized(t *testing.T) {
 	if !found {
 		t.Fatalf("status 里没有 %s: %+v", link, rep.Links)
 	}
-	res, err := Uninstall(l, true)
+	res, err := Uninstall(l, false)
 	if err != nil {
 		t.Fatalf("uninstall 失败: %v", err)
 	}
@@ -970,6 +970,9 @@ func TestRelativeSymlinkToCanonicalIsRecognized(t *testing.T) {
 	}
 	if !removed {
 		t.Fatalf("uninstall 应删掉指向规范目录的相对软链: %+v", res.Links)
+	}
+	if _, lerr := os.Lstat(link); !os.IsNotExist(lerr) {
+		t.Fatalf("卸载后软链应已删除: %v", lerr)
 	}
 }
 
@@ -1009,5 +1012,28 @@ func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
 		if lr.Path == link && lr.Action != "unchanged" {
 			t.Fatalf("经别名路径指向同一处的软链应认成自己的，实际 %+v", lr)
 		}
+	}
+	// 真卸载：dry-run 不删规范目录；真跑会先删规范目录再比较链接目标，
+	// 这时解析必须仍认得出别名路径（否则留下悬空软链）。
+	if res, err := Uninstall(l, true); err != nil {
+		t.Fatalf("uninstall --dry-run 失败: %v", err)
+	} else {
+		for _, lr := range res.Links {
+			if lr.Path == link && lr.Action != "removed" {
+				t.Fatalf("dry-run 应报 removed，实际 %+v", lr)
+			}
+		}
+	}
+	res, err := Uninstall(l, false)
+	if err != nil {
+		t.Fatalf("uninstall 失败: %v", err)
+	}
+	for _, lr := range res.Links {
+		if lr.Path == link && lr.Action != "removed" {
+			t.Fatalf("别名路径下真卸载应删掉软链，实际 %+v", lr)
+		}
+	}
+	if _, lerr := os.Lstat(link); !os.IsNotExist(lerr) {
+		t.Fatalf("真卸载后软链应已删除（不能留悬空链接）: %v", lerr)
 	}
 }

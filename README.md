@@ -82,7 +82,7 @@ stele ls
 2. `stele skill install`：`SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
 3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
-它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
+它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。卸载不会新建 `.bak-stele`；移除后主档为空且没有安装前备份（即主档本来就是 stele 建的）时删掉文件，原本就存在的空主档会按备份保留。`install.sh --uninstall` 在找不到支持子命令的二进制、而规则段或 skill 确实还在时 exit 1（真没东西可卸是 0）。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
 
 ## 用法
 
@@ -97,7 +97,7 @@ stele ls
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥（阻断，exit 1）；跨作用域同名、孤儿目录、读不动的文件与目录（提示级，不影响退出码） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
 | `stele skill install\|status\|uninstall [--dry-run] [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
-| `stele rules install\|uninstall\|status [--agents-file P]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`） |
+| `stele rules install\|uninstall [--dry-run]\|status [--agents-file P]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`）；`--dry-run` 只属于 `install|uninstall` |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，
