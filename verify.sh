@@ -150,7 +150,7 @@ case "$warn" in
 esac
 off=$("$STELE" rules status --agents-file "$BIG" --json \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["offset"])')
-[ "$off" -ge 65536 ] || die "测试数据应让规则段落在预算之外（offset=$off）"
+[ "$off" -ge 65536 ] || die "测试数据应让规则段落在预算之外（offset=${off}）"
 printf '  插入 / 幂等 / 卸载逐字节还原 / 预算外警告 通过\n'
 
 say "skill 往返（装 / 幂等 / 状态 / 卸载）"

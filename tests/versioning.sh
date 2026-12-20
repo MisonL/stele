@@ -196,7 +196,7 @@ ok "release-notes：拒绝非三段式版本号"
 ./scripts/check-release-version.sh 0.5.5 >/dev/null 2>&1 || die "三段式版本号应通过"
 set +e
 out=$(./scripts/check-release-version.sh 0.6.0-rc.1 2>&1); rc=$?
-[ $rc -eq 2 ] || die "预发布 tag 应 exit 2（实际 $rc）"
+[ $rc -eq 2 ] || die "预发布 tag 应 exit 2（实际 ${rc}）"
 assert_contains "$out" "三段式" "预发布应说清版本号格式"
 out=$(./scripts/check-release-version.sh 0.6.0+build 2>&1); rc=$?
 [ $rc -eq 2 ] || die "构建元数据应 exit 2"
