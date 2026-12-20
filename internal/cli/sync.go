@@ -85,6 +85,11 @@ func (c *ctx) runSync(argv []string) int {
 		}
 	}
 	ignore := filepath.Join(dir, ".gitignore")
+	// 只读检查放在 dry-run 之外：真跑会因 .gitignore 不是普通文件硬失败，
+	// dry-run 说「将提交」就是假绿（写入仍只在非 dry-run 做）。
+	if info, err := os.Lstat(ignore); err == nil && !info.Mode().IsRegular() {
+		return c.fail("%s 不是普通文件（软链或目录），拒绝改写；先处理它再同步", ignore)
+	}
 	if !dry {
 		// 前缀要与实现对齐：原子写的临时文件是 .stele-tmp-*（store/atomic.go），
 		// 改名中间态是 .stele-trash-*。原来的 "*.tmp" 一条都匹配不到真正的
@@ -95,9 +100,6 @@ func (c *ctx) runSync(argv []string) int {
 		// 其它内容不动（只在这三行是「已知旧版」时替换）。
 		want := ".stele.lock\n.stele-tmp-*\n.stele-trash-*\n"
 		old := ".stele.lock\n*.tmp\n.stele-trash-*\n"
-		if info, err := os.Lstat(ignore); err == nil && !info.Mode().IsRegular() {
-			return c.fail("%s 不是普通文件（软链或目录），拒绝改写；先处理它再同步", ignore)
-		}
 		cur, err := os.ReadFile(ignore)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && string(cur) == old) {
 			if err := os.WriteFile(ignore, []byte(want), 0o600); err != nil {
@@ -154,11 +156,32 @@ func (c *ctx) runSync(argv []string) int {
 			return c.fail("初始化临时索引失败: %v", err)
 		}
 	}
+	// 已跟踪但磁盘上已经没了的记忆（被 rm 或手工删掉）：不进 add 清单，但删除本身
+	// 也该进提交——否则同步仓库里永远留着旧版本，而工作区显示「 D」。只认 .md 且
+	// 不碰用户暂存区里的其它路径。
+	var gone []string
+	if out, err := gitWithEnv(dir, idxEnv, "ls-files", "-z", "--", "."); err == nil {
+		for _, f := range strings.Split(out, "\x00") {
+			if f == "" || f == ".gitignore" {
+				continue
+			}
+			if !guard.IsMemoryName(filepath.Base(f)) {
+				continue
+			}
+			if _, statErr := os.Lstat(filepath.Join(dir, f)); os.IsNotExist(statErr) {
+				gone = append(gone, f)
+			}
+		}
+	}
+	if len(gone) > 0 {
+		rmArgs := append([]string{"rm", "-q", "--cached", "--"}, gone...)
+		if _, err := gitWithEnv(dir, idxEnv, rmArgs...); err != nil {
+			return c.fail("git rm --cached 失败: %v", err)
+		}
+	}
 	args := append([]string{"add", "--"}, paths...)
-	if out, err := gitWithEnv(dir, idxEnv, args...); err != nil {
+	if _, err := gitWithEnv(dir, idxEnv, args...); err != nil {
 		return c.fail("git add 失败: %v", err)
-	} else {
-		_ = out
 	}
 	if _, err := gitWithEnv(dir, idxEnv, "diff", "--cached", "--quiet"); err == nil {
 		c.syncNote(p, "没有变更，无需同步。\n")
@@ -174,7 +197,9 @@ func (c *ctx) runSync(argv []string) int {
 		return c.fail("git commit 失败（可能需要先配置 git user.name / user.email）: %v", err)
 	}
 	// 真实索引里这几个路径对齐到新 HEAD；用户自己暂存的其它内容不动。
-	if _, err := git(dir, append([]string{"reset", "-q", "--"}, paths...)...); err != nil {
+	// 已删的记忆用 reset 去掉索引项（新 HEAD 里它已经不存在）。
+	syncPaths := append(append([]string{}, paths...), gone...)
+	if _, err := git(dir, append([]string{"reset", "-q", "--"}, syncPaths...)...); err != nil {
 		return c.fail("同步 git 索引失败: %v", err)
 	}
 	res.Committed = true
@@ -240,7 +265,7 @@ func scanSyncSources(dir string) ([]string, []secretHit, error) {
 		return nil, nil, fmt.Errorf("读取 %s 失败: %w", dir, err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.EqualFold(filepath.Ext(e.Name()), ".md") {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !guard.IsMemoryName(e.Name()) {
 			continue
 		}
 		// 与 ls / 写路径同口径：软链等非普通文件不当作记忆，既不扫描也不提交。

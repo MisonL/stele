@@ -553,3 +553,197 @@ func TestSyncRefusesSymlinkGitignore(t *testing.T) {
 		t.Fatalf(".gitignore 软链指向的文件不该被改写: %v %q", err, b)
 	}
 }
+
+// 已同步的记忆被 rm 或改名后，删除/旧名也要进提交，同步仓库不能永远留着旧版本。
+func TestSyncCommitsDeletionsAndRenames(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "甲", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "乙", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("首次 sync 失败: %s", errOut)
+	}
+	gdir := filepath.Join(home, "global")
+	lsFiles := func() string {
+		t.Helper()
+		cmd := exec.Command("git", "-c", "core.quotepath=false", "ls-files")
+		cmd.Dir = gdir
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git ls-files 失败: %v\n%s", err, b)
+		}
+		return string(b)
+	}
+	// rm 甲。
+	_, out, _ := runCLI(t, "", "cat", "甲", "--scope", "global")
+	etag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "rm", "甲", "--scope", "global", "--etag", etag); code != 0 {
+		t.Fatalf("rm 失败: %s", errOut)
+	}
+	// 乙改名成 丙。
+	_, out, _ = runCLI(t, "", "cat", "乙", "--scope", "global")
+	etag = ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "edit", "乙", "--scope", "global", "--etag", etag, "--title", "丙"); code != 0 {
+		t.Fatalf("改名失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 失败: %s", errOut)
+	}
+	files := lsFiles()
+	if strings.Contains(files, "甲.md") {
+		t.Fatalf("已删的 甲.md 不该还在 git 索引里:\n%s", files)
+	}
+	if strings.Contains(files, "乙.md") {
+		t.Fatalf("改名前的 乙.md 不该还在 git 索引里:\n%s", files)
+	}
+	if !strings.Contains(files, "丙.md") {
+		t.Fatalf("改名后的 丙.md 应在:\n%s", files)
+	}
+	// 同步后工作区干净（没有残留的 D）。
+	status := exec.Command("git", "status", "--porcelain")
+	status.Dir = gdir
+	status.Env = append(os.Environ(), "HOME="+home)
+	if b, err := status.CombinedOutput(); err != nil || strings.TrimSpace(string(b)) != "" {
+		t.Fatalf("sync 后工作区应干净: %v\n%s", err, b)
+	}
+}
+
+// 保留名（MEMORY.md 之类）与 ls 同口径：sync 不扫描、不提交。
+func TestSyncSkipsReservedNames(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "MEMORY.md"), []byte("sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("保留名不该让 sync 失败（ls 也不把它当记忆）: %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// dry-run 也要发现 .gitignore 不是普通文件（真跑会失败，dry-run 不能报成功）。
+func TestSyncDryRunChecksGitignore(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(gdir, ".gitignore"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run"); code == 0 || !strings.Contains(errOut, "不是普通文件") {
+		t.Fatalf("dry-run 应报 .gitignore 不是普通文件: %d %s", code, errOut)
+	}
+}
+
+// 首次 sync（还没有 HEAD）时，用户已预暂存的无关文件不能被带进初始提交。
+func TestSyncFirstCommitIgnoresPreStaged(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = gdir
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, b)
+		}
+	}
+	runGit("init", "-q")
+	if err := os.WriteFile(filepath.Join(gdir, "junk.txt"), []byte("无关文件\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "--", "junk.txt")
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("首次 sync 失败: %s", errOut)
+	}
+	cmd := exec.Command("git", "-c", "core.quotepath=false", "show", "--name-only", "--format=", "HEAD")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git show 失败: %v\n%s", err, b)
+	}
+	if strings.Contains(string(b), "junk.txt") {
+		t.Fatalf("首次提交不该带上预暂存的 junk.txt:\n%s", b)
+	}
+	if !strings.Contains(string(b), ".gitignore") {
+		t.Fatalf("首次提交应含 .gitignore:\n%s", b)
+	}
+	// 预暂存仍在真实索引里（没被丢掉）。
+	cmd = exec.Command("git", "diff", "--cached", "--name-only")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "junk.txt") {
+		t.Fatalf("预暂存的 junk.txt 应仍在真实索引里: %v\n%s", err, b)
+	}
+}
+
+// 临时索引目录不能留在 TMPDIR 里（成功与失败都要清）。
+func TestSyncCleansTempIndexDir(t *testing.T) {
+	gitEnv(t)
+	_, _ = setup(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "清理", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 失败: %s", errOut)
+	}
+	// 提交失败路径也要清：仓库级 useConfigOnly 让 commit 因缺身份失败。
+	home2, _ := setup(t)
+	gdir := filepath.Join(home2, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "失败清理", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	if code, _, _ := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("先建仓库失败")
+	}
+	// 用恒失败的 pre-commit hook 让 commit 失败。
+	hook := filepath.Join(gdir, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI(t, "", "add", "--scope", "global", "--title", "再来一条", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写第二条记忆失败")
+	}
+	if code, _, _ := runCLI(t, "", "sync", "--scope", "global"); code == 0 {
+		t.Fatalf("pre-commit 失败时 sync 应失败")
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "stele-sync-idx-") {
+			t.Fatalf("临时索引目录没清掉: %s", e.Name())
+		}
+	}
+}

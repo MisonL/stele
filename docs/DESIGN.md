@@ -201,6 +201,10 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
 - 仓库里只有 `.md` 与 `.gitignore`：没有隐藏状态，也没有需要维护的索引。
+- 已跟踪的记忆被删或改名后，下一次 `sync` 会把删除（旧路径）一并提交：只对「已跟踪
+  且磁盘上不存在」的 `.md` 做 `git rm --cached`，用户暂存区里的其它内容不动。
+- 同步范围与 `ls` 同口径：顶层 `.md`、非保留名（`MEMORY.md` 之类不算记忆）、
+  普通文件（软链不扫描也不提交）。
 
 `project` 作用域如果也要同步，做法是它本来就在 `~/.stele/projects/<repo-id>/` 下，
 按需对单个项目目录 `git init` 即可——`stele` 不替你做这个决定。
