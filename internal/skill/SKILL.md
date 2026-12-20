@@ -31,7 +31,7 @@ stele ls
 | 删除 | `stele rm <id> --etag <e>` |
 | 检索 | `stele find <关键词>` |
 | 体检 | `stele doctor`（只读，不改文件） |
-| 清残留 | `stele clean`（doctor 报 `unfinished_write` / `unfinished_rename` 时用） |
+| 清残留 | `stele clean`（doctor 报 `unfinished_write` / `unfinished_rename` 时用；`orphan_trash` 默认不删——可能是唯一副本，先 `mv` 回去确认，确认不要了再加 `--force`） |
 
 ## 几个容易错的点
 

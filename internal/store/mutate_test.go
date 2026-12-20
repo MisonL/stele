@@ -520,3 +520,21 @@ func TestCleanLeftoversSkipsOrphans(t *testing.T) {
 		t.Fatalf("force 应删掉孤儿: removed=%+v skipped=%+v", removed, skipped)
 	}
 }
+
+// trashOriginal 的认名规则：pickTrashName 只会产生 .stele-trash-<file> 与 .<n> 两种；
+// 这里把边界形态表驱动钉住（含代码不可达的 x.1.2 / 空 rest）。
+func TestTrashOriginalNaming(t *testing.T) {
+	cases := map[string]string{
+		".stele-trash-important.md":   "important.md",
+		".stele-trash-important.md.3": "important.md",
+		".stele-trash-a.b":            "a.b",
+		".stele-trash-x.1.2":          "x.1",
+		".stele-trash-":               "",
+		".stele-tmp-x":                ".stele-tmp-x", // 非 trash 前缀原样返回；调用方按 kind 过滤，不会走到这里
+	}
+	for in, want := range cases {
+		if got := trashOriginal(in); got != want {
+			t.Errorf("trashOriginal(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

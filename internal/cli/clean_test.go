@@ -432,3 +432,60 @@ func TestCleanFailureDoesNotLieAndDryRunWarns(t *testing.T) {
 		t.Fatalf("应报删除失败: %s", errOut2)
 	}
 }
+
+// fresh STELE_HOME（目录都还不存在）的 clean --dry-run 不能说「目录不可写」——
+// 真跑对不存在的目录什么都不做，提示 chmod 一条不存在的路径是假话。
+func TestCleanDryRunSilentOnMissingDirs(t *testing.T) {
+	setup(t) // 没有任何作用域目录
+	code, out, errOut := runCLI(t, "", "clean", "--dry-run")
+	if code != 0 {
+		t.Fatalf("dry-run 应 exit 0: %d %s", code, errOut)
+	}
+	if strings.Contains(errOut, "不可写") {
+		t.Fatalf("目录不存在时不该提示不可写: %q", errOut)
+	}
+	if !strings.Contains(out, "没有残留文件") {
+		t.Fatalf("应报没有残留文件: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("STELE_HOME"), "global")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run 不该建目录: %v", err)
+	}
+}
+
+// 同名目录/软链不算「目标回来了」：记忆只能是普通 `<slug>.md`，这类按孤儿跳过。
+func TestCleanTreatsDirOrSymlinkTargetAsMissing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 软链语义不同")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 目标是个目录。
+	if err := os.Mkdir(filepath.Join(gdir, "d.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-d.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 目标是悬空软链。
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone.md"), filepath.Join(gdir, "s.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-s.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "clean", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("clean 失败: %d %s", code, errOut)
+	}
+	if strings.Count(out, "跳过") != 2 {
+		t.Fatalf("目录/软链目标应都按孤儿跳过:\n%s", out)
+	}
+	for _, name := range []string{".stele-trash-d.md", ".stele-trash-s.md"} {
+		if _, err := os.Stat(filepath.Join(gdir, name)); err != nil {
+			t.Fatalf("%s 不该被删: %v", name, err)
+		}
+	}
+}

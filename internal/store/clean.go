@@ -95,8 +95,13 @@ func trashTargetMissing(dir, name string) bool {
 	if orig == "" {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(dir, orig))
-	return errors.Is(err, os.ErrNotExist)
+	fi, err := os.Lstat(filepath.Join(dir, orig))
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	// 只把「普通文件」当作目标回来了：记忆只能是 `<slug>.md` 普通文件，写路径也
+	// 明确拒绝软链；同名目录/软链说明这份记忆并没有回来，按孤儿处理（保守）。
+	return !fi.Mode().IsRegular()
 }
 
 // CleanLeftovers 在目录锁内删除残留的中间态文件，返回删掉的文件。

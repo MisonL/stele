@@ -139,7 +139,9 @@ func dirWritable(dir string) bool {
 	}
 	fi, err := os.Stat(dir)
 	if err != nil {
-		return false
+		// 目录不存在（fresh STELE_HOME）或状态未知：不下「不可写」结论——真跑对
+		// 不存在的目录什么都不做，提示 chmod 一条不存在的路径是假话。
+		return true
 	}
 	perm := fi.Mode().Perm()
 	return perm&0o200 != 0 || perm&0o020 != 0 || perm&0o002 != 0
