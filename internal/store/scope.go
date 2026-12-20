@@ -214,6 +214,10 @@ func validateReadName(name string) error {
 		// 也删不掉，更糟的是 doctor 的密钥扫描会静默跳过它们。这类名字由 doctor
 		// 报 bad_name 提示级，读照常允许（ls/find/cat 的输出会转义控制字符）。
 		return fmt.Errorf("%w: 文件名不能以 . 开头", guard.ErrInvalidName)
+	case strings.IndexByte(name, 0) >= 0:
+		// NUL 不是合法文件名：让它走到 open 只会得到一句 OS 错误（exit 1），
+		// 而且 NUL 会原样进 stderr。ID 里还原出的 \x00 属用法错误（2）。
+		return fmt.Errorf("%w: 文件名不能包含 NUL 字符", guard.ErrInvalidName)
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
 	case name == "." || name == "..":

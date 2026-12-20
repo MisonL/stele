@@ -88,6 +88,11 @@ func (c *ctx) runSync(argv []string) int {
 		}
 	}
 	ignore := filepath.Join(dir, ".gitignore")
+	// 只读检查放在 dry-run 之外：真跑会因 .gitignore 不是普通文件硬失败，
+	// dry-run 说「将提交」就是假绿（写入仍只在非 dry-run 做）。
+	if info, err := os.Lstat(ignore); err == nil && !info.Mode().IsRegular() {
+		return c.fail("%s 不是普通文件（软链或目录），拒绝改写；先处理它再同步", ignore)
+	}
 	if !dry {
 		// 前缀要与实现对齐：原子写的临时文件是 .stele-tmp-*（store/atomic.go），
 		// 改名中间态是 .stele-trash-*。原来的 "*.tmp" 一条都匹配不到真正的
@@ -134,13 +139,54 @@ func (c *ctx) runSync(argv []string) int {
 		return c.finishSync(res, p)
 	}
 	// 显式列出要提交的文件：与扫描清单严格一致，未扫描的内容进不了提交。
-	args := []string{"add", "--"}
-	args = append(args, files...)
-	args = append(args, ".gitignore")
-	if _, err := git(dir, args...); err != nil {
+	//
+	// 用独立的临时索引 add + commit：git commit 默认提交整个暂存区，用户（或别的
+	// 工具）预先 git add 进 .git/index 的文件会连同未扫描的内容一起进提交——「只提交
+	// 扫描清单」的承诺就破了。临时索引从 HEAD 起头、只加清单里的文件，提交后把真实
+	// 索引里对应这几个路径同步到新 HEAD（不碰用户自己暂存的其它内容）。
+	paths := append(append([]string{}, files...), ".gitignore")
+	// 注意要一个「还不存在」的路径：git 把已存在的空文件当坏索引
+	// （index file smaller than expected），所以借临时目录放路径，不建文件。
+	idxDir, err := os.MkdirTemp("", "stele-sync-idx-*")
+	if err != nil {
+		return c.fail("创建临时索引失败: %v", err)
+	}
+	idxPath := filepath.Join(idxDir, "index")
+	defer func() { _ = os.RemoveAll(idxDir) }()
+	idxEnv := []string{"GIT_INDEX_FILE=" + idxPath}
+	if _, err := gitWithEnv(dir, idxEnv, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		if _, err := gitWithEnv(dir, idxEnv, "read-tree", "HEAD"); err != nil {
+			return c.fail("初始化临时索引失败: %v", err)
+		}
+	}
+	// 已跟踪但磁盘上已经没了的记忆（被 rm 或手工删掉）：不进 add 清单，但删除本身
+	// 也该进提交——否则同步仓库里永远留着旧版本，而工作区显示「 D」。只认 .md 且
+	// 不碰用户暂存区里的其它路径。
+	var gone []string
+	if out, err := gitWithEnv(dir, idxEnv, "ls-files", "-z", "--", "."); err == nil {
+		for _, f := range strings.Split(out, "\x00") {
+			if f == "" || f == ".gitignore" {
+				continue
+			}
+			if !guard.IsMemoryName(filepath.Base(f)) {
+				continue
+			}
+			if _, statErr := os.Lstat(filepath.Join(dir, f)); os.IsNotExist(statErr) {
+				gone = append(gone, f)
+			}
+		}
+	}
+	if len(gone) > 0 {
+		rmArgs := append([]string{"rm", "-q", "--cached", "--"}, gone...)
+		if _, err := gitWithEnv(dir, idxEnv, rmArgs...); err != nil {
+			return c.fail("git rm --cached 失败: %v", err)
+		}
+	}
+	args := append([]string{"add", "--"}, paths...)
+	if _, err := gitWithEnv(dir, idxEnv, args...); err != nil {
 		return c.fail("git add 失败: %v", err)
 	}
-	if isCleanIndex(dir) {
+	if _, err := gitWithEnv(dir, idxEnv, "diff", "--cached", "--quiet"); err == nil {
 		c.syncNote(p, "没有变更，无需同步。\n")
 		return c.finishSync(res, p)
 	}
@@ -150,8 +196,14 @@ func (c *ctx) runSync(argv []string) int {
 	if msg == "" {
 		msg = "stele sync " + time.Now().Format("2006-01-02 15:04")
 	}
-	if _, err := git(dir, "commit", "-q", "-m", msg); err != nil {
+	if _, err := gitWithEnv(dir, idxEnv, "commit", "-q", "-m", msg); err != nil {
 		return c.fail("git commit 失败（可能需要先配置 git user.name / user.email）: %v", err)
+	}
+	// 真实索引里这几个路径对齐到新 HEAD；用户自己暂存的其它内容不动。
+	// 已删的记忆用 reset 去掉索引项（新 HEAD 里它已经不存在）。
+	syncPaths := append(append([]string{}, paths...), gone...)
+	if _, err := git(dir, append([]string{"reset", "-q", "--"}, syncPaths...)...); err != nil {
+		return c.fail("同步 git 索引失败: %v", err)
 	}
 	res.Committed = true
 	if out, err := git(dir, "rev-parse", "--short", "HEAD"); err == nil {
@@ -216,7 +268,11 @@ func scanSyncSources(dir string) ([]string, []secretHit, error) {
 		return nil, nil, fmt.Errorf("读取 %s 失败: %w", dir, err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.EqualFold(filepath.Ext(e.Name()), ".md") {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !guard.IsMemoryName(e.Name()) {
+			continue
+		}
+		// 与 ls / 写路径同口径：软链等非普通文件不当作记忆，既不扫描也不提交。
+		if info, err := os.Lstat(filepath.Join(dir, e.Name())); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -301,11 +357,16 @@ func syncGitEnv() []string {
 
 // git 在 dir 里跑一条 git 子命令，带超时。
 func git(dir string, args ...string) (string, error) {
+	return gitWithEnv(dir, nil, args...)
+}
+
+// gitWithEnv 同 git，但允许追加环境变量（例如 GIT_INDEX_FILE 指向临时索引）。
+func gitWithEnv(dir string, extra []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = syncGitEnv()
+	cmd.Env = append(syncGitEnv(), extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -315,15 +376,4 @@ func git(dir string, args ...string) (string, error) {
 		return string(out), errors.New(msg)
 	}
 	return string(out), nil
-}
-
-// isCleanIndex 报告暂存区是否没有改动。
-func isCleanIndex(dir string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--quiet")
-	cmd.Dir = dir
-	cmd.Env = syncGitEnv()
-	err := cmd.Run()
-	return err == nil
 }

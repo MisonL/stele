@@ -140,7 +140,7 @@ func (c *ctx) noteCrossScopeTwin(just *store.Scope, file string) {
 		// 提醒不该混进去。
 		fmt.Fprintf(c.errw, "注意: %s 里已有同名条目（etag %s）；以后 stele cat %s 会报歧义，\n"+
 			"      请写 stele cat %s/%s 或先删掉其中一条。\n",
-			sc.Kind, entry.ETag, idOf(file), just.Kind, idOf(file))
+			sc.Kind, entry.ETag, displayName(idOf(file)), just.Kind, displayName(idOf(file)))
 	}
 }
 
@@ -342,9 +342,9 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		file = hits[0].entry.File
 		return hits[0].scope, file, idOf(file), 0
 	case 0:
-		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", id, describeScopes(all), listFiles(all))
+		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", displayName(id), describeScopes(all), listFiles(all))
 	default:
-		fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，写哪一个必须指定：\n", id, describeScopesOf(hits))
+		fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，写哪一个必须指定：\n", displayName(id), describeScopesOf(hits))
 		for _, h := range hits {
 			entry, _ := h.scope.Read(h.entry.File)
 			etag := ""
@@ -430,6 +430,9 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	var titleExists *store.TitleExistsError
 	var etagReq *store.ETagRequiredError
 	var mismatch *store.ETagMismatchError
+	// 回显的 id 可能来自 ls 的 \xNN 转义形式（还原后含控制字符）：打印前一律转义，
+	// 否则错误信息本身就成了终端注入的入口。
+	shown := displayName(id)
 
 	switch {
 	case errors.As(err, &secret):
@@ -441,30 +444,30 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 		return c.usage("%v", err)
 	case errors.As(err, &titleExists):
 		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",
-			sc.Kind, titleExists.File, titleExists.ETag, idOf(titleExists.File), titleExists.ETag)
+			sc.Kind, displayName(titleExists.File), titleExists.ETag, displayName(idOf(titleExists.File)), titleExists.ETag)
 	case errors.Is(err, store.ErrFileNotExists):
-		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）", id, sc.Kind, describeScopes(c.allScopes()), listFiles(c.allScopes()))
+		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）", shown, sc.Kind, describeScopes(c.allScopes()), listFiles(c.allScopes()))
 	case errors.As(err, &etagReq):
 		if etagReq.Current == "" {
-			return c.usage("%s 必须带 --etag", id)
+			return c.usage("%s 必须带 --etag", shown)
 		}
-		return c.usage("%s 需要 --etag：当前 etag 是 %s，重跑并带 --etag %s", id, etagReq.Current, etagReq.Current)
+		return c.usage("%s 需要 --etag：当前 etag 是 %s，重跑并带 --etag %s", shown, etagReq.Current, etagReq.Current)
 	case errors.As(err, &mismatch):
 		// etag 只标识内容，不标识对象：先查它是不是属于另一个作用域的同名条目。
 		owners := c.etagOwners(sc, id, etag)
 		switch len(owners) {
 		case 1:
 			o := owners[0]
-			fmt.Fprintf(c.errw, "错误: 这个 etag 属于 %s 的 %s，不是 %s 的\n", o.scope.Kind, id, sc.Kind)
-			fmt.Fprintf(c.errw, "  %s/%s  etag %s\n", o.scope.Kind, id, o.etag)
-			fmt.Fprintf(c.errw, "改 %s 那条: stele %s %s/%s --etag %s ...\n", o.scope.Kind, c.currentVerb(), o.scope.Kind, id, o.etag)
+			fmt.Fprintf(c.errw, "错误: 这个 etag 属于 %s 的 %s，不是 %s 的\n", o.scope.Kind, shown, sc.Kind)
+			fmt.Fprintf(c.errw, "  %s/%s  etag %s\n", o.scope.Kind, shown, o.etag)
+			fmt.Fprintf(c.errw, "改 %s 那条: stele %s %s/%s --etag %s ...\n", o.scope.Kind, c.currentVerb(), o.scope.Kind, shown, o.etag)
 			return 1
 		case 0:
-			return c.fail("etag 不匹配（当前 %s）：先 stele cat %s/%s 拿到最新 etag 再重试", mismatch.Current, sc.Kind, id)
+			return c.fail("etag 不匹配（当前 %s）：先 stele cat %s/%s 拿到最新 etag 再重试", mismatch.Current, sc.Kind, shown)
 		default:
 			fmt.Fprintf(c.errw, "错误: etag %s 同时匹配 %d 个作用域的同名条目（内容相同），无法判断改哪一条：\n", etag, len(owners))
 			for _, o := range owners {
-				fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), o.scope.Kind, id, o.etag)
+				fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), o.scope.Kind, shown, o.etag)
 			}
 			fmt.Fprintln(c.errw, "etag 只标识内容，不标识对象；有歧义时请带上作用域。")
 			return 1

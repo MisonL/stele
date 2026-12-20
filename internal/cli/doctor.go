@@ -18,12 +18,6 @@ const (
 	hugeMemoryBytes = 32 * 1024
 )
 
-// trashPrefix 是改名过程中旧文件的临时前缀（List 会跳过点文件）。
-const trashPrefix = ".stele-trash-"
-
-// tmpPrefix 是原子写过程中临时文件的前缀：进程在 rename 之前被强杀会留下它。
-const tmpPrefix = ".stele-tmp-"
-
 type doctorIssue struct {
 	Scope    string `json:"scope"`
 	File     string `json:"file"`
@@ -191,12 +185,17 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			if de.IsDir() {
 				continue
 			}
-			if strings.HasPrefix(de.Name(), trashPrefix) {
-				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
+			// 与 stele clean 同口径：只有普通文件才算改名/原子写残留。软链、FIFO 这些
+			// 不是 stele 的中间态，clean 不会动它们——报了又说「clean 会清掉」就是假话。
+			if !de.Type().IsRegular() {
 				continue
 			}
-			if strings.HasPrefix(de.Name(), tmpPrefix) {
-				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
+			if strings.HasPrefix(de.Name(), store.TrashPrefix) {
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
+				continue
+			}
+			if strings.HasPrefix(de.Name(), store.TmpPrefix) {
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {

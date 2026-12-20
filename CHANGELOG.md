@@ -2,8 +2,40 @@
 
 ## [Unreleased]
 
+### Added
+
+- `stele clean`：清掉崩溃或强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`）。
+  `doctor` 会报出这类残留并说「确认无正在进行的写入后可删」，但 `stele` 的命令都不收
+  点开头的名字——以前只能手工 `rm`。现在在目录锁内只删这两种前缀的普通文件（不碰
+  `.stele.lock`、不跟随软链、目录不存在时不建目录），`--dry-run` 只列不删，
+  `--json` 给出 `dry_run` 与 `removed`（scope/file/kind/size）。SKILL.md 也加了一行
+  指引，升级后跑一次 `stele skill install` 让已装 skill 跟上（`stele skill status` 会
+  提示 current:false）。
+
 ### Fixed
 
+- `stele sync` 会把仓库暂存区里**预先 `git add` 的无关文件**一起提交：`git add` 只加扫描
+  清单，但随后的 `git commit` 提交整个暂存区——未扫描的内容（比如手工放进 global 目录
+  的文件）绕过了密钥扫描与「显式清单」的承诺。现在用独立的临时索引从 HEAD 起头、只加
+  扫描清单再提交，提交后把真实索引里对应路径对齐到新 HEAD；用户自己暂存的其它内容原样
+  留在暂存区。
+- `stele sync` 会跟随并提交软链：`ls` 与写路径都把软链当作非记忆，sync 的扫描却用
+  `os.ReadFile` 直接读穿了它，`git ls-files -s` 里出现 `120000` 的软链条目，悬空软链还会
+  让 sync 以「读不动」失败。现在扫描跳过非普通文件（与 `ls` 同口径）；`.gitignore`
+  是软链或目录时拒绝改写（不写穿到软链指向的文件）。
+- `stele sync` 的扫描清单里读不动文件时的报错路径不变（仍然点名并 exit 1）。
+- `stele sync --dry-run` 跳过 `.gitignore` 非普通文件的检查：真跑会因 `.gitignore`
+  是软链/目录硬失败，dry-run 却报「将提交」（假绿）。检查移到 dry-run 返回之前。
+- `stele sync` 与 `ls` 口径对齐：保留名（`MEMORY.md` 等）不再被扫描/提交（此前 ls
+  看不见它，sync 却会因里面的密钥让整个同步失败）。
+- `stele sync` 不提交已删记忆的删除：`rm` 或改名后旧路径永远留在同步仓库里，工作区
+  显示 ` D`。现在对「已跟踪且磁盘上已不存在」的 `.md` 做 `git rm --cached` 并一起提交
+  （用户暂存区里的其它路径不动）。
+- `ls`/`find` 打印带控制字符的文件名时会转成 `\xNN`（防终端注入），但那个形式当 id 用
+  会被拒（「文件名不能包含路径分隔符」）——照着列表粘进 `cat` 的用户会撞一句看不懂的错。
+  现在 id 里认 `\xNN` 转义（十六进制大小写都认），列表里显示的形式可以直接粘回
+  `cat`/`edit`/`rm`；错误信息里回显的 id 仍按转义形式打印。还原后越界的 id（`\x2f`→`/`、
+  `\x2e\x2e`、`\x00` 等）照旧是用法错误（exit 2）。
 - 标题首尾带单引号时引号会被永久吞掉：`add --title "'abc'"` 写成 `title: 'abc'`（没加引号），
   读的时候按 YAML 单引号标量剥成 `abc`，`edit` 一写回就落成 `title: abc`。现在这类值用
   双引号包住（`title: "'abc'"`），写出去、读回来、再写回都不变。
