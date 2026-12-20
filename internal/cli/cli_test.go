@@ -1342,10 +1342,19 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		" lead.md":  "前导空格",
-		"x.md.md":   "双后缀",
-		"a\\x41.md": "字面反斜杠",
-		"aA.md":     "转义解码后的名字",
+		" lead.md": "前导空格",
+		"x.md.md":  "双后缀",
+	}
+	want := map[string]string{
+		" lead": "前导空格",
+		"x.md":  "双后缀",
+	}
+	// 反斜杠只在 unix 是合法文件名字符；Windows 上它是路径分隔符。
+	if runtime.GOOS != "windows" {
+		files["a\\x41.md"] = "字面反斜杠"
+		files["aA.md"] = "转义解码后的名字"
+		want["a\\x41"] = "字面反斜杠"
+		want["aA"] = "转义解码后的名字"
 	}
 	for name, body := range files {
 		raw := "---\ntitle: " + name + "\nwhen: 触发\n---\n\n" + body + "\n"
@@ -1366,12 +1375,6 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 	if len(items) != len(files) {
 		t.Fatalf("ls 应列出 %d 条，实际 %d: %+v", len(files), len(items), items)
 	}
-	want := map[string]string{
-		" lead":  "前导空格",
-		"x.md":   "双后缀",
-		"a\\x41": "字面反斜杠",
-		"aA":     "转义解码后的名字",
-	}
 	for _, it := range items {
 		body, ok := want[it.ID]
 		if !ok {
@@ -1386,8 +1389,10 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 		}
 	}
 	// 字面优先：`a\x41` 指向字面文件，不该被解码成 `aA` 那份。
-	if code, out, _ := runCLI(t, "", "cat", "a\\x41", "--scope", "global"); code != 0 || !strings.Contains(out, "字面反斜杠") {
-		t.Fatalf("字面文件名应优先于转义解码: %d\n%s", code, out)
+	if runtime.GOOS != "windows" {
+		if code, out, _ := runCLI(t, "", "cat", "a\\x41", "--scope", "global"); code != 0 || !strings.Contains(out, "字面反斜杠") {
+			t.Fatalf("字面文件名应优先于转义解码: %d\n%s", code, out)
+		}
 	}
 	// 带前导空格的 id 也能 edit/rm（需要 etag）。
 	_, out, _ = runCLI(t, "", "cat", " lead", "--scope", "global")
