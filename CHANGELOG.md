@@ -4,6 +4,40 @@
 
 ### Fixed
 
+- `stele clean` 会删掉「改名崩溃后唯一的一份记忆」：改名先把旧文件移成
+  `.stele-trash-<X>`、再写新文件；在这两步之间被强杀/断电时，trash 就是该记忆唯一
+  的一份内容。此前 `ls` 看不见它、`doctor` 说「确认无正在进行的写入后可删」、
+  `clean` 直接删掉并 exit 0。现在 `clean` 默认跳过「目标 `<X>` 已不存在」的 trash
+  残留并在输出/`--json` 的 `skipped` 里点名（`--force` 才删），`doctor` 报
+  `orphan_trash` 阻断级，提示先 `mv` 回原文件名确认。
+- `stele clean` 的失败态报告不实：删除失败时 stdout 仍打印「没有残留文件」（文件还在），
+  `--dry-run` 说「将删除」而真跑因权限失败。现在失败时只说错误，`--dry-run` 在目录
+  不可写时提前提示；目录根本不存在（fresh `STELE_HOME`）时不再误报「不可写」（真跑
+  对不存在的目录什么都不做，提示 chmod 一条不存在的路径是假话）。
+- `stele clean` 的孤儿判定只把「普通文件」当目标回来了：同名目录或软链说明这份记忆
+  并没有回来（记忆只能是普通 `<slug>.md`，写路径也拒绝软链），按孤儿跳过。
+- `stele sync` 把记忆文件名原样当 git pathspec：名为 `*.md` 的记忆会让 `git add -- '*.md'`
+  跨目录递归匹配（`*` 能匹配 `/`），把子目录里从未被密钥扫描的文件带进提交，直接绕过
+  「只提交扫描清单」的承诺；`:(icase)…` / `:(top)…` 这类 magic 前缀会让 sync 直接失败，
+  `a?b.md`、`a[1].md` 会按 glob 展开出别的顶层名字。git 子进程现在带
+  `GIT_LITERAL_PATHSPECS=1`，清单按字面传给 git（用户的同名变量先剔掉）。
+- `stele sync` 的 git 子进程补剔 `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM`：它们能把
+  `core.hooksPath` 指到外部目录，让 sync 的 commit 执行别人的钩子（与已剔除的
+  `GIT_CONFIG_COUNT` / `GIT_CONFIG_PARAMETERS` 是同一类注入）。
+- 「备份在且主档未被手工改过」时不一定逐字节还原：插入与移除对分隔空行的处理并不
+  严格互逆（移除在「两侧都有内容」时会多留一个空行），而 `restoreFromBackup` 只折叠
+  连续空行，于是第一个二级标题紧跟在正文/列表/代码块后、或文件没有尾随换行的主档
+  会静默降级成「内容等价移除」，永久多出一个空行。现在比较时忽略所有空白行差异，
+  这些形态都能按备份逐字节还原。
+- `stele rules install|uninstall --dry-run --json` 与真跑同形：没有 `dry_run` 字段，
+  `action`/`changed` 也按「已经改了」报，脚本只能靠中文 `message` 里有没有
+  `[dry-run]` 判断。现在 `Result` 带 `dry_run`（与 skill/clean/sync 一致）。
+- 规则段可能落在 dsh 只读的 65536 字节预算之外（或被 65536 截断成没有结束标记的半截），
+  安装却没有任何提示，`install.sh` 还无条件宣称「位置在文件前部」。现在 `rules install`
+  按「起始 + 块长」判断：完全在外报「看不到」，跨过预算报「只能看到前 N 字节的半截规则」，
+  警告送 stderr（`--json` 里是 `warning`），`--dry-run` 同样带警告；`install.sh` 用
+  `rules status --json` 的实际偏移说真话（纯 POSIX `sed` 解析，不引入 python3 宿主依赖）；
+  `verify.sh` 补了「大前言」形态的断言。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →

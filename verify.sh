@@ -138,7 +138,20 @@ grep -q 'stele:start' "$WORK/AGENTS.md" || die "规则段没插进去"
 cmp -s "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md" || die "卸载后没有逐字节还原"
 "$STELE" rules status --agents-file "$WORK/AGENTS.md" --json | grep -q '"present":false' \
   || die "status 应报告规则段不存在"
-printf '  插入 / 幂等 / 卸载逐字节还原 通过\n'
+
+# 主档第一个二级标题在 65536 字节之外：dsh 看不到规则段，必须给警告（exit 0，提示走 stderr）。
+BIG="$WORK/AGENTS.big.md"
+python3 -c 'import sys; open(sys.argv[1], "w").write("前言内容\n" * 20000 + "# 标题\n\n内容\n")' "$BIG"
+warn=$("$STELE" rules install --agents-file "$BIG" 2>&1 >/dev/null) \
+  || die "大前言主档的安装不该失败"
+case "$warn" in
+  *65536*) : ;;
+  *) die "规则段落在 dsh 预算之外时应警告：$warn" ;;
+esac
+off=$("$STELE" rules status --agents-file "$BIG" --json \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["offset"])')
+[ "$off" -ge 65536 ] || die "测试数据应让规则段落在预算之外（offset=$off）"
+printf '  插入 / 幂等 / 卸载逐字节还原 / 预算外警告 通过\n'
 
 say "skill 往返（装 / 幂等 / 状态 / 卸载）"
 SKILL_HOME="$WORK/skillhome"

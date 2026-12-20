@@ -191,6 +191,12 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 				continue
 			}
 			if strings.HasPrefix(de.Name(), store.TrashPrefix) {
+				if store.IsOrphanTrash(sc.Dir, de.Name()) {
+					// 改名先移走旧文件、再写新文件；这中间被强杀时，这份 trash 就是
+					// 该记忆唯一的一份内容。删掉就真没了，必须点名让人先救。
+					report(de.Name(), "orphan_trash", "改名中断，且目标记忆已不存在：这可能是它唯一的一份内容；先把它 mv 回原文件名确认，确认不要了再用 stele clean --force 删（默认不删这类）")
+					continue
+				}
 				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
 				continue
 			}

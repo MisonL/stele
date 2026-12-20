@@ -31,7 +31,7 @@ func (c *ctx) printHelp() {
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--scope global] [--remote <url>] [--message <说明>] [--push] [--dry-run] [--json]
                                                               # 把 global 记忆同步到私有 git 仓库
-  stele clean [--scope all|project|global] [--dry-run] [--json]  # 清掉崩溃残留（默认 all；只删两种前缀的普通文件）
+  stele clean [--scope all|project|global] [--dry-run] [--json] [--force]  # 清掉崩溃残留（默认 all；孤儿残留默认跳过）
   stele rules install|uninstall|status [--agents-file P] [--dry-run] [--json]
                                                               # 管理全局主档里的规则段（--dry-run 只属 install|uninstall）
   stele skill install|uninstall [--dry-run] [--json]          # 管理 Agent skill（内容随二进制内嵌）

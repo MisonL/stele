@@ -816,3 +816,80 @@ func TestSyncCustomGitignoreKeepsLockIgnored(t *testing.T) {
 		t.Fatalf("自定义 .gitignore 时工作区应干净（锁文件不该是 ??）: %v\\n%s", err, b)
 	}
 }
+
+// 提交清单里的文件名必须按字面传给 git：名为 `*.md` 的记忆不能让 git 递归吃掉
+// 子目录里未扫描的文件（那会绕过密钥扫描），`:(magic)`/`?`/`[` 也不能让 sync 失败。
+func TestSyncTreatsFileNamesLiterally(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许 * ? : 等字符（[ 合法）")
+	}
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(filepath.Join(gdir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 子目录里放一个带密钥、从未经过扫描的文件。
+	secret := "---\ntitle: nested\nwhen: w\n---\n\nAKIAIOSFODNN7EXAMPLE\n"
+	if err := os.WriteFile(filepath.Join(gdir, "sub", "nested.md"), []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 名字本身是 glob 的记忆。
+	if err := os.WriteFile(filepath.Join(gdir, "*.md"), []byte("---\ntitle: star\nwhen: w\n---\n\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 名字带 git magic 前缀 / glob 元字符的记忆。
+	odd := []string{":(icase)x.md", "a?b.md", "a[1].md"}
+	for _, name := range odd {
+		if err := os.WriteFile(filepath.Join(gdir, name), []byte("---\ntitle: m\nwhen: w\n---\n\nb\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("含 glob/magic 文件名的目录 sync 应成功: %d\n%s", code, errOut)
+	}
+	cmd := exec.Command("git", "-c", "core.quotepath=false", "show", "--name-only", "--format=", "HEAD")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git show 失败: %v\n%s", err, b)
+	}
+	files := string(b)
+	if strings.Contains(files, "sub/nested.md") {
+		t.Fatalf("子目录里未扫描的文件被带进了提交:\n%s", files)
+	}
+	for _, want := range append([]string{"*.md"}, odd...) {
+		if !strings.Contains(files, want) {
+			t.Fatalf("提交里应有 %q（按字面）:\n%s", want, files)
+		}
+	}
+}
+
+// GIT_CONFIG_GLOBAL / GIT_CONFIG_SYSTEM 指向别处的配置时，不能被拿来设 core.hooksPath
+// 让 sync 的 commit 执行外部钩子（与 GIT_CONFIG_COUNT/PARAMETERS 同一类注入）。
+func TestSyncIgnoresRedirectedGitConfig(t *testing.T) {
+	gitEnv(t)
+	_, _ = setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "甲", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hookDir := t.TempDir()
+	hook := filepath.Join(hookDir, "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[core]\n\thooksPath = "+hookDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_CONFIG_SYSTEM", cfg)
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 失败: %s", errOut)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("GIT_CONFIG_GLOBAL 被用来执行外部钩子了（应被剔除）")
+	}
+}
