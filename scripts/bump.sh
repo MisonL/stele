@@ -40,8 +40,8 @@ while [ $# -gt 0 ]; do
       SET_VERSION=$2; shift ;;
     --tag) MAKE_TAG=1 ;;
     --tag-current) TAG_CURRENT=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) die "未知参数：$1" ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) printf 'bump.sh: 未知参数 %s\n用法: scripts/bump.sh PATCH|MINOR|MAJOR [--tag] | --set X.Y.Z | --tag-current\n' "$1" >&2; exit 2 ;;
   esac
   shift
 done
@@ -185,7 +185,7 @@ if [ "$MAKE_TAG" -eq 1 ]; then
   git commit -m "chore(release): v$target" || die "git commit 失败（检查 user.name/user.email 配置）"
   git tag -a "v$target" -m "v$target"
   say "已提交并打 tag v$target"
-  say "下一步：git push origin master --follow-tags，CI 的 release 工作流会出产物"
+  say "下一步：git push origin $(git rev-parse --abbrev-ref HEAD) --follow-tags，CI 的 release 工作流会出产物"
 else
   say "下一步：核对 diff 后 git commit，或加 --tag 让本脚本提交并打 tag"
 fi

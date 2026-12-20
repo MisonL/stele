@@ -45,6 +45,13 @@
   警告送 stderr（`--json` 里是 `warning`），`--dry-run` 同样带警告；`install.sh` 用
   `rules status --json` 的实际偏移说真话（纯 POSIX `sed` 解析，不引入 python3 宿主依赖）；
   `verify.sh` 补了「大前言」形态的断言。
+- `ls` 打印的 id 不总能拿去 `cat`/`edit`/`rm`：三处各自做有损归一——`normalizeID` 先
+  `TrimSpace`（吃掉前导/尾随空格）、`unescapeID` 无条件反转义（字面 `a\x41.md` 被当成
+  `aA.md`）、`Entry.ID()` 去掉最后一个扩展名（`x.md.md` 显示成 `x.md`）。这些文件在
+  CLI 里不可达，`doctor` 却对前导空格说「不影响读取」。现在先按字面（带不带 `.md`）再按
+  归一形式（去首尾空格 / 还原 `\xNN` / 补 `.md`）依次尝试，字面文件优先；读路径也允许
+  unix 上的反斜杠文件名（Windows 仍拒，那里它是路径分隔符）。已知例外：同时存在
+  `x.md` 与 `x.md.md` 时，`ls` 显示的 `x.md` 指向 `x.md`，后一份要写 `x.md.md`。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →
@@ -221,8 +228,9 @@
 - `stele ls`/`find`/`cat`/`doctor` 的文本模式原样打印文件名与标题：手写的 `.md` 文件名或
   标题里带 ANSI 转义序列时，会把终端染色、甚至伪造一行输出。现在打印前把控制字符转成
   `\xNN`（覆盖标题、when、文件名列表、歧义提示、问题行、写操作回显；`--json` 本来就会
-  转义）。注意：这类文件名在列表里显示的是转义形式（`\xNN`），这个形式不是合法 id，
-  要读它得按原始字节拼出来（`$'z\x1b[31m'`）。
+  转义）。注意：这类文件名在列表里显示的是转义形式（`\xNN`）；0.5.3 时这个形式还不是
+  合法 id，要读它得按原始字节拼出来（`$'z\x1b[31m'`）——0.5.4 起 `\xNN` 可以直接当 id 用，
+  见 0.5.4 段。
 - 读路径对**隐藏的中间态**太松：`cat .stele-trash-xxx.md`（改名残留，`ls` 看不见）读得到、
   还能 `edit`。现在点开头的名字在 cat/edit/rm 里都是用法错误（2）。
 - 写路径对 Windows 保留设备名（`NUL.md`、`CON.md`、`COM1.md`，含 `NUL.tar.gz.md` 这类

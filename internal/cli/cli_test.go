@@ -1053,7 +1053,7 @@ func TestUnescapeID(t *testing.T) {
 		{`a\xZZb`, `a\xZZb`},
 		{`结尾\x1`, `结尾\x1`},
 		{`a\\b`, `a\\b`},
-		// 含 \xNN 就按转义还原（含反斜杠的 id 本来就会被拒，不存在歧义）
+		// 含 \xNN 就按转义还原；字面文件名存在时由 idCandidates 优先命中字面那份
 		{`a\\x1b`, "a\\\x1b"},
 	}
 	for _, tc := range cases {
@@ -1330,5 +1330,158 @@ func TestCatUnreadableEscapesOSErrorPath(t *testing.T) {
 	}
 	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
 		t.Fatalf("OS 错误里的路径也要转义: %q", errOut)
+	}
+}
+
+// 显式作用域 + 不存在的无后缀 id 应报「记忆不存在」，不能变成「非法文件名」。
+func TestScopedMissingIDReportsNotFound(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "exists.md"), []byte("---\ntitle: e\nwhen: w\n---\n\nx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"edit", "nope", "--scope", "global", "--etag", "deadbeef", "新"},
+		{"rm", "nope", "--scope", "global", "--etag", "deadbeef"},
+		{"edit", "global/nope", "--etag", "deadbeef", "新"},
+	} {
+		code, _, errOut := runCLI(t, "", args...)
+		if code != 1 {
+			t.Fatalf("%v 应 exit 1，实际 %d：%s", args, code, errOut)
+		}
+		if strings.Contains(errOut, "非法文件名") {
+			t.Fatalf("%v 报错串成非法文件名了: %s", args, errOut)
+		}
+		if !strings.Contains(errOut, "不存在") {
+			t.Fatalf("%v 应报记忆不存在: %s", args, errOut)
+		}
+	}
+	// 作用域前缀前的空格不再让整串变成非法文件名。
+	if code, _, errOut := runCLI(t, "", "cat", " global/exists", "--scope", "all"); code != 0 {
+		t.Fatalf("前导空格 + global/ 前缀应能解析: %d %s", code, errOut)
+	}
+}
+
+// ls 打印的 id 必须一律能回读：前导空格、`x.md.md`、字面反斜杠（`a\x41.md`）。
+// 以前这些名字在 cat/edit/rm 里都不可达（TrimSpace / 反转义 / 去 ext 三处有损归一）。
+func TestListedIDsUsableForOddFileNames(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		" lead.md": "前导空格",
+		"x.md.md":  "双后缀",
+	}
+	want := map[string]string{
+		" lead": "前导空格",
+		"x.md":  "双后缀",
+	}
+	// 反斜杠只在 unix 是合法文件名字符；Windows 上它是路径分隔符。
+	if runtime.GOOS != "windows" {
+		files["a\\x41.md"] = "字面反斜杠"
+		files["aA.md"] = "转义解码后的名字"
+		want["a\\x41"] = "字面反斜杠"
+		want["aA"] = "转义解码后的名字"
+	}
+	for name, body := range files {
+		raw := "---\ntitle: " + name + "\nwhen: 触发\n---\n\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(gdir, name), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global", "--json")
+	if code != 0 {
+		t.Fatalf("ls 失败: %d %s", code, errOut)
+	}
+	var items []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("JSON 解析失败: %v\n%s", err, out)
+	}
+	if len(items) != len(files) {
+		t.Fatalf("ls 应列出 %d 条，实际 %d: %+v", len(files), len(items), items)
+	}
+	for _, it := range items {
+		body, ok := want[it.ID]
+		if !ok {
+			t.Fatalf("出现了预期外的 id %q", it.ID)
+		}
+		code, out, errOut := runCLI(t, "", "cat", it.ID, "--scope", "global")
+		if code != 0 {
+			t.Fatalf("ls 的 id %q 应能 cat: %d %s", it.ID, code, errOut)
+		}
+		if !strings.Contains(out, body) {
+			t.Fatalf("cat %q 读到的不是 %q 那份:\n%s", it.ID, body, out)
+		}
+	}
+	// 撞名布局：同时有 x.md 与 x.md.md 时，ls 显示的 x.md 指向 x.md；
+	// 后一份要写全名 x.md.md（这是文档里写明的例外）。
+	if err := os.WriteFile(filepath.Join(gdir, "x.md"), []byte("---\ntitle: x\nwhen: 触发\n---\n\n短后缀\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runCLI(t, "", "cat", "x.md", "--scope", "global"); code != 0 || !strings.Contains(out, "短后缀") {
+		t.Fatalf("撞名时 x.md 应指向 x.md 那份: %d\n%s", code, out)
+	}
+	if code, out, _ := runCLI(t, "", "cat", "x.md.md", "--scope", "global"); code != 0 || !strings.Contains(out, "双后缀") {
+		t.Fatalf("x.md.md 应能读回双后缀那份: %d\n%s", code, out)
+	}
+	// x.md.md 的 edit/rm 也要通。
+	code, out, errOut = runCLI(t, "", "cat", "x.md.md", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("cat x.md.md 失败: %s", errOut)
+	}
+	xEtag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			xEtag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "edit", "x.md.md", "--scope", "global", "--etag", xEtag, "改过"); code != 0 {
+		t.Fatalf("x.md.md 应能 edit: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "rm", "x.md.md", "--scope", "global", "--etag", xEtag, ""); code == 0 {
+		t.Fatalf("edit 后 etag 已变，用旧 etag rm 不该成功: %s", errOut)
+	}
+	// 正向：用新 etag 能删掉。
+	_, out, _ = runCLI(t, "", "cat", "x.md.md", "--scope", "global")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			xEtag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "rm", "x.md.md", "--scope", "global", "--etag", xEtag); code != 0 {
+		t.Fatalf("x.md.md 应能用新 etag rm: %d %s", code, errOut)
+	}
+	// 字面优先：`a\x41` 指向字面文件，不该被解码成 `aA` 那份。
+	if runtime.GOOS != "windows" {
+		if code, out, _ := runCLI(t, "", "cat", "a\\x41", "--scope", "global"); code != 0 || !strings.Contains(out, "字面反斜杠") {
+			t.Fatalf("字面文件名应优先于转义解码: %d\n%s", code, out)
+		}
+	}
+	// 带前导空格的 id 也能 edit/rm（需要 etag）。
+	_, out, _ = runCLI(t, "", "cat", " lead", "--scope", "global")
+	etag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "edit", " lead", "--scope", "global", "--etag", etag, "改过"); code != 0 {
+		t.Fatalf("前导空格的 id 应能 edit: %d %s", code, errOut)
+	}
+	_, out, _ = runCLI(t, "", "cat", " lead", "--scope", "global")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "rm", " lead", "--scope", "global", "--etag", etag); code != 0 {
+		t.Fatalf("前导空格的 id 应能 rm: %d %s", code, errOut)
 	}
 }

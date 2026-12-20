@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// failWriter 模拟一个写不出去的目标（磁盘满、失效 fd 等）。
+// failWriter 模拟一个写不出去的目标（磁盘/配额满、写目标只读等）。
 type failWriter struct{ err error }
 
 func (f failWriter) Write(p []byte) (int, error) { return 0, f.err }

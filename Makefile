@@ -68,6 +68,8 @@ build:
 
 ## install: 把当前构建装到 ~/.local/bin（不碰任何 Agent 配置）
 install: build
+	@test -n "$(HOME)" || { echo "HOME 未设置，拒绝安装到 /.local/bin" >&2; exit 1; }
+	@mkdir -p $(HOME)/.local/bin
 	install -m 0755 $(BIN) $(HOME)/.local/bin/stele
 	@echo "已安装 $(HOME)/.local/bin/stele"
 

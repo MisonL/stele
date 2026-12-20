@@ -110,7 +110,13 @@ probe_target() {
   return 1
 }
 
-if [ "$DRY" -eq 1 ]; then say "stele 安装（dry-run）"; else say "stele 安装"; fi
+if [ "$UNINSTALL" -eq 1 ]; then
+  if [ "$DRY" -eq 1 ]; then say "stele 卸载（dry-run）"; else say "stele 卸载"; fi
+elif [ "$DRY" -eq 1 ]; then
+  say "stele 安装（dry-run）"
+else
+  say "stele 安装"
+fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   say "- 移除规则段"

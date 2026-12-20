@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -218,7 +219,10 @@ func validateReadName(name string) error {
 		// NUL 不是合法文件名：让它走到 open 只会得到一句 OS 错误（exit 1），
 		// 而且 NUL 会原样进 stderr。ID 里还原出的 \x00 属用法错误（2）。
 		return fmt.Errorf("%w: 文件名不能包含 NUL 字符", guard.ErrInvalidName)
-	case strings.ContainsAny(name, `/\`):
+	case strings.Contains(name, "/") || (runtime.GOOS == "windows" && strings.Contains(name, `\`)):
+		// 反斜杠只在 Windows 是路径分隔符；unix 上它是合法文件名字符。读路径放宽到
+		// 「这个平台上确实不是一个路径」：否则手写的 `a\x41.md` 既读不到也删不掉
+		// （ls 会列出它、doctor 也不报阻断）。写路径仍不许落这种名字（guard.ValidateFileName）。
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
 	case name == "." || name == "..":
 		return fmt.Errorf("%w: 文件名不能是 %s", guard.ErrInvalidName, name)

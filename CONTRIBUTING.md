@@ -42,7 +42,7 @@ make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
 # 2. 切版：改版本号 + Unreleased 落成 [X.Y.Z] - 日期 + 校验三方一致
 make bump BUMP=PATCH TAG=1        # 或 scripts/bump.sh PATCH --tag
 # 3. 推送（--follow-tags 带上 annotated tag，触发 release 工作流出产物）
-git push origin master --follow-tags
+git push origin "$(git rev-parse --abbrev-ref HEAD)" --follow-tags
 ```
 
 `make changelog-audit` 随时审计版本号 / CHANGELOG / tag 三方一致性；
