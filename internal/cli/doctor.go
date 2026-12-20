@@ -272,7 +272,7 @@ func badNameReason(name, stem string) string {
 	case strings.ContainsAny(stem, " \t"):
 		// 带空格的 id 在命令行里会被拆成多个参数，且 shell 补全/复制粘贴都容易出错。
 		// 只提示，不建议自动改名——文件名就是 ID，改名会断掉别处的引用。
-		return "文件名含空格或制表符（前导/尾随）：ls 打印的形式（原样）能直接当 ID 用，手工输入时注意别把空白漏掉或多加（无需处理）"
+		return "文件名含前导/尾随空格：ls 打印的形式（带空格）能直接当 ID 用，手工输入时注意别把空格漏掉或多加（无需处理）"
 	}
 
 	return ""

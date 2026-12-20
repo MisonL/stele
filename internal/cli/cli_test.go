@@ -1448,6 +1448,16 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 	if code, _, errOut := runCLI(t, "", "rm", "x.md.md", "--scope", "global", "--etag", xEtag, ""); code == 0 {
 		t.Fatalf("edit 后 etag 已变，用旧 etag rm 不该成功: %s", errOut)
 	}
+	// 正向：用新 etag 能删掉。
+	_, out, _ = runCLI(t, "", "cat", "x.md.md", "--scope", "global")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			xEtag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "rm", "x.md.md", "--scope", "global", "--etag", xEtag); code != 0 {
+		t.Fatalf("x.md.md 应能用新 etag rm: %d %s", code, errOut)
+	}
 	// 字面优先：`a\x41` 指向字面文件，不该被解码成 `aA` 那份。
 	if runtime.GOOS != "windows" {
 		if code, out, _ := runCLI(t, "", "cat", "a\\x41", "--scope", "global"); code != 0 || !strings.Contains(out, "字面反斜杠") {

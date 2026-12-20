@@ -76,7 +76,7 @@ func TestDoctorReportsOversizeBadNameAndReserved(t *testing.T) {
 	if !strings.Contains(out, "global/大文件.md: 过大（") {
 		t.Fatalf("应报告超长:\n%s", out)
 	}
-	if !strings.Contains(out, "global/两个 空格.md: 文件名含空格或制表符") {
+	if !strings.Contains(out, "global/两个 空格.md: 文件名含前导/尾随空格") {
 		t.Fatalf("应报告文件名不规范:\n%s", out)
 	}
 	if !strings.Contains(out, "global/MEMORY.md: 文件名是 v0.1 的索引保留名") {
