@@ -30,8 +30,9 @@ func (c *ctx) printHelp() {
   stele find <关键词...> [--scope all] [--limit 8] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--push] [--remote <url>] [--dry-run] [--json]   # 把 global 记忆同步到私有 git 仓库
-  stele rules install|uninstall|status [--agents-file P]      # 管理全局主档里的规则段
-  stele skill install|uninstall|status [--dry-run] [--json]   # 管理 Agent skill（内容随二进制内嵌）
+  stele rules install|uninstall [--dry-run] [--agents-file P]  # 管理全局主档里的规则段（status 只读）
+  stele skill install|uninstall [--dry-run] [--json]          # 管理 Agent skill（内容随二进制内嵌）
+  stele skill status [--json]  |  stele rules status [--agents-file P]
   stele version
 
 作用域:
@@ -53,6 +54,6 @@ func (c *ctx) printHelp() {
   多行正文用 --stdin（位置参数会按空格拼成一行）。
 
 退出码:
-  0 成功  1 运行错误  2 用法错误
+  0 成功  1 运行错误  2 用法错误  3 输出失败（非 EPIPE 的写错误）
 `)
 }

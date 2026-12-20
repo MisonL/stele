@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `stele find` 用单个汉字查询恒为空结果（exit 0）：文档侧只索引整串与二元组，查询
+  「审」时那个字不在任何字段的 token 集里。现在 CJK 段同时索引单字（查询 ≥2 字时
+  的 token 不变，行为与分数不受影响）。
+- `stele add --json` 不输出跨作用域同名提醒（文本模式会打到 stderr）——只差一行提前
+  return。现在 `--json` 下同样把提醒写到 stderr，stdout 仍是纯 JSON。
+- 文档口径对齐实现：`--when` 在 `add` 里不是可选而是「`--when` 或 `--no-when`」二选一；
+  `--dry-run` 只属于 `skill`/`rules` 的 `install|uninstall`（`status` 不收，此前文档
+  写成整组可用）；`stele help` 的退出码补上 `3`（输出写失败，与 ADR 0005 一致）；
+  `doctor` 的阻断与提示级按实际 kind 列清（此前把提示级的缺 when、文件名不规范写进了
+  阻断）；内嵌 `SKILL.md` 的小标题与实际条目数对齐；README 写明 `cat` 的正文原样输出、
+  控制字符转义只作用于标题/when/文件名/提示行。
+
 ## [0.5.3] - 2026-12-19
 
 ### Fixed

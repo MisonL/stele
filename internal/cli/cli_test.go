@@ -993,3 +993,51 @@ func TestCatAmbiguityHintEscapesControlChars(t *testing.T) {
 		t.Fatalf("应把控制字符转成可见形式:\\n%q", errOut)
 	}
 }
+
+// add --json 也要发跨作用域同名提醒（走 stderr），stdout 保持纯 JSON。
+func TestAddJSONEmitsCrossScopeTwinNote(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "--when", "触发", "全局那份"); code != 0 {
+		t.Fatalf("写 global 失败: %s", errOut)
+	}
+	code, out, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "同名", "--when", "触发", "--json", "项目那份")
+	if code != 0 {
+		t.Fatalf("写 project 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "已有同名条目") {
+		t.Fatalf("--json 下也应在 stderr 提醒同名: %q", errOut)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("stdout 应是纯 JSON: %v\n%s", err, out)
+	}
+	if payload["action"] != "add" {
+		t.Fatalf("JSON 应有 action=add: %v", payload)
+	}
+}
+
+// find 单字中文查询要能命中（此前恒为空）。
+func TestFindSingleCharQuery(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "发版审批人", "--when", "涉及生产发布时", "找小周"); code != 0 {
+		t.Fatalf("add 失败: %s", errOut)
+	}
+	code, out, errOut := runCLI(t, "", "find", "审", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("find 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "发版审批人") {
+		t.Fatalf("单字查询应命中「发版审批人」:\n%s", out)
+	}
+}
+
+// help 的退出码说明包含 3（与 ADR 0005 一致）。
+func TestHelpListsExitCode3(t *testing.T) {
+	code, out, _ := runCLI(t, "", "help")
+	if code != 0 {
+		t.Fatalf("help 应 exit 0: %d", code)
+	}
+	if !strings.Contains(out, "3 输出失败") {
+		t.Fatalf("help 的退出码说明应含 3:\n%s", out)
+	}
+}

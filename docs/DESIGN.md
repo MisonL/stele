@@ -80,13 +80,14 @@ when: 涉及生产发布或上线交接时触发
 stele                                     # = stele ls --scope all，并附动作提示
 stele ls   [--scope all|project|global] [--json]
 stele cat  [--scope all] <id>...          # 一次最多 5 个
-stele add  --title T [--when W] [--scope project] [--stdin] [正文...]
+stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [正文...]
 stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正文...]
 stele rm   <id> [--scope project] --etag E
 stele find <关键词...> [--scope all] [--limit 8]
 stele doctor [--scope all]
 stele rules install|uninstall|status [--agents-file P]   # 写操作要求 P 是绝对路径
-stele skill install|uninstall|status [--dry-run] [--json]
+stele skill install|uninstall [--dry-run] [--json]
+stele skill status [--json]
 stele version
 ```
 

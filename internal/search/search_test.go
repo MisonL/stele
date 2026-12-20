@@ -98,3 +98,18 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// 单字查询也要能命中（此前文档侧只有整串与二元组，查询「审」恒不命中）。
+func TestSingleCharCJKQueryHits(t *testing.T) {
+	docs := []Doc{{File: "发版审批人.md", Title: "发版审批人", When: "涉及生产发布时", Body: "找小周"}}
+	hits := Rank("审", docs)
+	if len(hits) != 1 || hits[0].Score <= 0 {
+		t.Fatalf("单字查询应命中: %+v", hits)
+	}
+	// 单字命中不能把不相干的条目也算进去。
+	docs = append(docs, Doc{File: "别的.md", Title: "别的", When: "无关", Body: "无关"})
+	hits = Rank("审", docs)
+	if hits[0].Score <= 0 || hits[1].Score != 0 {
+		t.Fatalf("只有含该字的条目该得分: %+v", hits)
+	}
+}

@@ -88,11 +88,12 @@ func (c *ctx) runAdd(argv []string) int {
 	if err != nil {
 		return c.mutationFailure(sc, "", "", err)
 	}
+	// 提醒走 stderr，所以 --json 下也照发（stdout 仍是纯 JSON）。
+	c.noteCrossScopeTwin(sc, res.File)
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON("add", sc, res, false))
 	}
 	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, displayName(res.File), res.ETag)
-	c.noteCrossScopeTwin(sc, res.File)
 	return 0
 }
 

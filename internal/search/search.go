@@ -116,6 +116,13 @@ func Tokenize(s string) []string {
 			for k := 0; k+1 < len(seg); k++ {
 				add(string(seg[k : k+2]))
 			}
+			// 单字也要进索引：查询只有一个字（「审」）时 Tokenize 只产出这个字，
+			// 文档侧没有单字 token 就恒不命中。
+			if len(seg) > 1 {
+				for _, r := range seg {
+					add(string(r))
+				}
+			}
 			i = j
 		case isWordRune(runes[i]):
 			j := i
