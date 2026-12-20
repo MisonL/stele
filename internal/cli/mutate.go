@@ -321,7 +321,10 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		}
 		got := resolveIn(sc, file)
 		if got == "" {
-			got = file
+			// 没找到也要用归一化后的名字继续走 store 的校验/报错：直接用原始 id
+			// （例如 `nope` 没有 .md）会变成「非法文件名: 必须以 .md 结尾」，把
+			// 「这条记忆不存在」的提示盖掉。
+			got = primaryName(file)
 		}
 		return sc, got, idOf(got), 0
 	}
@@ -332,7 +335,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		}
 		got := resolveIn(sc, file)
 		if got == "" {
-			got = file
+			got = primaryName(file)
 		}
 		return sc, got, idOf(got), 0
 	}
@@ -391,16 +394,16 @@ func (c *ctx) etagOwners(exclude *store.Scope, id, etag string) []etagOwner {
 		return nil
 	}
 	var out []etagOwner
-	for _, sc := range c.allScopes() {
-		if sc.Kind == exclude.Kind {
+	for _, sp := range c.allScopes() {
+		if sp.Kind == exclude.Kind {
 			continue
 		}
-		entry, err := sc.Read(fileNameOf(id))
+		entry, err := readAny(sp, id)
 		if err != nil {
 			continue
 		}
 		if entry.ETag == etag {
-			out = append(out, etagOwner{scope: sc, etag: entry.ETag})
+			out = append(out, etagOwner{scope: sp, etag: entry.ETag})
 		}
 	}
 	return out
@@ -485,4 +488,19 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	default:
 		return c.fail("%v", err)
 	}
+}
+
+// readAny 按 idCandidates 的顺序找一个作用域里能读到的条目（etag 归属诊断用）。
+func readAny(sc *store.Scope, raw string) (*store.Entry, error) {
+	var firstErr error
+	for _, name := range idCandidates(raw) {
+		entry, err := sc.Read(name)
+		if err == nil {
+			return entry, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, firstErr
 }

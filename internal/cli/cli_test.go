@@ -1053,7 +1053,7 @@ func TestUnescapeID(t *testing.T) {
 		{`a\xZZb`, `a\xZZb`},
 		{`结尾\x1`, `结尾\x1`},
 		{`a\\b`, `a\\b`},
-		// 含 \xNN 就按转义还原（含反斜杠的 id 本来就会被拒，不存在歧义）
+		// 含 \xNN 就按转义还原；字面文件名存在时由 idCandidates 优先命中字面那份
 		{`a\\x1b`, "a\\\x1b"},
 	}
 	for _, tc := range cases {
@@ -1333,6 +1333,38 @@ func TestCatUnreadableEscapesOSErrorPath(t *testing.T) {
 	}
 }
 
+// 显式作用域 + 不存在的无后缀 id 应报「记忆不存在」，不能变成「非法文件名」。
+func TestScopedMissingIDReportsNotFound(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, "exists.md"), []byte("---\ntitle: e\nwhen: w\n---\n\nx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"edit", "nope", "--scope", "global", "--etag", "deadbeef", "新"},
+		{"rm", "nope", "--scope", "global", "--etag", "deadbeef"},
+		{"edit", "global/nope", "--etag", "deadbeef", "新"},
+	} {
+		code, _, errOut := runCLI(t, "", args...)
+		if code != 1 {
+			t.Fatalf("%v 应 exit 1，实际 %d：%s", args, code, errOut)
+		}
+		if strings.Contains(errOut, "非法文件名") {
+			t.Fatalf("%v 报错串成非法文件名了: %s", args, errOut)
+		}
+		if !strings.Contains(errOut, "不存在") {
+			t.Fatalf("%v 应报记忆不存在: %s", args, errOut)
+		}
+	}
+	// 作用域前缀前的空格不再让整串变成非法文件名。
+	if code, _, errOut := runCLI(t, "", "cat", " global/exists", "--scope", "all"); code != 0 {
+		t.Fatalf("前导空格 + global/ 前缀应能解析: %d %s", code, errOut)
+	}
+}
+
 // ls 打印的 id 必须一律能回读：前导空格、`x.md.md`、字面反斜杠（`a\x41.md`）。
 // 以前这些名字在 cat/edit/rm 里都不可达（TrimSpace / 反转义 / 去 ext 三处有损归一）。
 func TestListedIDsUsableForOddFileNames(t *testing.T) {
@@ -1387,6 +1419,34 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 		if !strings.Contains(out, body) {
 			t.Fatalf("cat %q 读到的不是 %q 那份:\n%s", it.ID, body, out)
 		}
+	}
+	// 撞名布局：同时有 x.md 与 x.md.md 时，ls 显示的 x.md 指向 x.md；
+	// 后一份要写全名 x.md.md（这是文档里写明的例外）。
+	if err := os.WriteFile(filepath.Join(gdir, "x.md"), []byte("---\ntitle: x\nwhen: 触发\n---\n\n短后缀\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runCLI(t, "", "cat", "x.md", "--scope", "global"); code != 0 || !strings.Contains(out, "短后缀") {
+		t.Fatalf("撞名时 x.md 应指向 x.md 那份: %d\n%s", code, out)
+	}
+	if code, out, _ := runCLI(t, "", "cat", "x.md.md", "--scope", "global"); code != 0 || !strings.Contains(out, "双后缀") {
+		t.Fatalf("x.md.md 应能读回双后缀那份: %d\n%s", code, out)
+	}
+	// x.md.md 的 edit/rm 也要通。
+	code, out, errOut = runCLI(t, "", "cat", "x.md.md", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("cat x.md.md 失败: %s", errOut)
+	}
+	xEtag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			xEtag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "edit", "x.md.md", "--scope", "global", "--etag", xEtag, "改过"); code != 0 {
+		t.Fatalf("x.md.md 应能 edit: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "rm", "x.md.md", "--scope", "global", "--etag", xEtag, ""); code == 0 {
+		t.Fatalf("edit 后 etag 已变，用旧 etag rm 不该成功: %s", errOut)
 	}
 	// 字面优先：`a\x41` 指向字面文件，不该被解码成 `aA` 那份。
 	if runtime.GOOS != "windows" {

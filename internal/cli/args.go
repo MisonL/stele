@@ -76,10 +76,12 @@ func (p *parsed) boolean(name string) bool {
 // 归一化（trim / 反转义 / 补后缀）会改变它指向的文件。归一化只在真查文件时按
 // 候选顺序尝试（见 idCandidates）。
 func parseRef(raw string) (scope, id string) {
-	if i := strings.IndexByte(raw, '/'); i > 0 {
-		switch head := raw[:i]; head {
+	// 作用域前缀的探测忽略前导空白（复制粘贴常带），但 id 仍保留原文。
+	probe := strings.TrimLeft(raw, " \t")
+	if i := strings.IndexByte(probe, '/'); i > 0 {
+		switch head := probe[:i]; head {
 		case "project", "global", "all":
-			return head, raw[i+1:]
+			return head, probe[i+1:]
 		}
 	}
 	return "", raw

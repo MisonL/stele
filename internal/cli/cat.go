@@ -14,7 +14,6 @@ import (
 
 const maxCatFiles = 5
 
-// fileNameOf 把用户输入的 ID 归一成文件名：没带 .md 后缀就补上。
 // idCandidates 返回一个 id 可能指向的文件名的有序候选。
 //
 // 顺序：字面原样 → 字面补 .md → 还原 `\xNN` 转义 → 补 .md → 去首尾空格（复制粘贴
@@ -72,6 +71,7 @@ func primaryName(raw string) string {
 	return fileNameOf(unescapeID(strings.TrimSpace(raw)))
 }
 
+// fileNameOf 把用户输入的 ID 归一成文件名：去首尾空格，没带 .md 后缀就补上。
 func fileNameOf(id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -85,11 +85,11 @@ func fileNameOf(id string) string {
 
 // unescapeID 把列表里显示的 \xNN 转义还原回原字符。
 //
-// ls/find/cat 打印带控制字符的文件名时会转成 \xNN（防终端注入），但那个形式不是
-// 合法 id——用户照着列表粘进 cat 就会被「文件名不能包含路径分隔符（反斜杠）」拒掉。
-// 这里把它还原，让转义形式可以直接当 id 用。
+// ls/find/cat 打印带控制字符的文件名时会转成 \xNN（防终端注入），用户照着列表粘进
+// cat/edit/rm 的就是这个转义形式。这里把它还原回原字符；具体用哪个候选由
+// idCandidates 决定（字面存在的文件优先，所以还原不会顶掉真叫 `a\x41.md` 的文件）。
 //
-// 只认 \x 后跟两位十六进制；不认识的 \ 原样留着（含反斜杠的 id 本来就会被拒）。
+// 只认 \x 后跟两位十六进制；不认识的 \ 原样留着。
 func unescapeID(s string) string {
 	if !strings.Contains(s, `\x`) && !strings.Contains(s, `\X`) {
 		return s
