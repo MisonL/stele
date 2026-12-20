@@ -85,7 +85,7 @@ stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正
 stele rm   <id> [--scope project] --etag E
 stele find <关键词...> [--scope all] [--limit 8]
 stele doctor [--scope all]
-stele rules install|uninstall [--dry-run] [--json] | status [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
+stele rules install|uninstall|status [--dry-run] [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
 stele skill install|uninstall [--dry-run] [--json]
 stele skill status [--json]
 stele version
@@ -233,7 +233,7 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 ## 11. 验收
 
-`verify.sh` 九步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原 → skill 往返。全部在临时目录里跑。
+`verify.sh` 九步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 规则段插入/幂等/卸载逐字节还原 + 预算外警告 → skill 往返。全部在临时目录里跑。
 
 `tests/acceptance.sh` 做隔离安装验收：在临时 HOME 里跑 `install.sh`，验证规则段注入位置
 （< 65536 字节）、skill 软链、`omp render-system` 的真实系统提示里同时出现规则与技能、

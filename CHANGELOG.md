@@ -12,10 +12,12 @@
 - `stele rules install|uninstall --dry-run --json` 与真跑同形：没有 `dry_run` 字段，
   `action`/`changed` 也按「已经改了」报，脚本只能靠中文 `message` 里有没有
   `[dry-run]` 判断。现在 `Result` 带 `dry_run`（与 skill/clean/sync 一致）。
-- 规则段可能落在 dsh 只读的 65536 字节预算之外，安装却没有任何提示，`install.sh`
-  还无条件宣称「位置在文件前部」。现在 `rules install` 在偏移超出预算时给出
-  `Warning`（stderr，`--json` 里是 `warning` 字段），`install.sh` 按 `rules status --json`
-  的实际偏移说真话；`verify.sh` 补了「大前言」形态的断言。
+- 规则段可能落在 dsh 只读的 65536 字节预算之外（或被 65536 截断成没有结束标记的半截），
+  安装却没有任何提示，`install.sh` 还无条件宣称「位置在文件前部」。现在 `rules install`
+  按「起始 + 块长」判断：完全在外报「看不到」，跨过预算报「只能看到前 N 字节的半截规则」，
+  警告送 stderr（`--json` 里是 `warning`），`--dry-run` 同样带警告；`install.sh` 用
+  `rules status --json` 的实际偏移说真话（纯 POSIX `sed` 解析，不引入 python3 宿主依赖）；
+  `verify.sh` 补了「大前言」形态的断言。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →

@@ -196,8 +196,10 @@ say "  omp render-system | grep -A2 '<repo-rules>'   # omp 侧注入确认"
 if [ "$DRY" -eq 0 ]; then
   say ""
   "$BIN_DIR/stele" rules status --agents-file "$RULES" | sed 's/^/  /'
+  # 纯 POSIX 解析，不引入 python3：安装链刻意只依赖 Go 与已装好的二进制。
   OFFSET=$("$BIN_DIR/stele" rules status --agents-file "$RULES" --json 2>/dev/null \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("offset", -1))' 2>/dev/null || echo -1)
+    | sed -n 's/.*"offset":\(-*[0-9][0-9]*\).*/\1/p' | head -1)
+  [ -n "$OFFSET" ] || OFFSET=-1
   if [ "$OFFSET" -ge 0 ] && [ "$OFFSET" -lt 65536 ]; then
     say "规则段在偏移 $OFFSET 字节，在 dsh 只读的前 65536 字节预算内。"
   elif [ "$OFFSET" -ge 65536 ]; then

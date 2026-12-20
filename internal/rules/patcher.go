@@ -150,6 +150,33 @@ type Result struct {
 	Message string `json:"message"`
 }
 
+// harnessBudget 是 dsh / dsh-tui 只读主档的前缀字节数（docs/HARNESS.md）。
+const harnessBudget = 65536
+
+// harnessBudgetWarning 在规则段落在预算之外/被截断时返回提示；完整可见时返回空。
+func harnessBudgetWarning(newText string, budget int) string {
+	start := strings.Index(newText, StartMarker)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(newText, EndMarker)
+	endPos := start
+	if end >= 0 {
+		endPos = end + len(EndMarker)
+	}
+	switch {
+	case start >= budget:
+		return fmt.Sprintf(
+			"规则段在偏移 %d 字节，超出 dsh 只读的前 %d 字节预算：dsh/dsh-tui 看不到它；建议把主档第一个二级标题前移，或换一份更短的主档",
+			start, budget)
+	case endPos > budget:
+		return fmt.Sprintf(
+			"规则段从偏移 %d 字节开始、到 %d 字节结束，跨过 dsh 只读的前 %d 字节预算：dsh/dsh-tui 只能看到前 %d 字节（没有结束标记的半截规则）；建议把主档第一个二级标题前移",
+			start, endPos, budget, budget-start)
+	}
+	return ""
+}
+
 // Patch 计算主档的新内容。remove=true 表示移除规则段。
 //
 // 纯函数，不碰磁盘——这样往返性和边界情况都能直接测。文件级操作见 Apply。
@@ -417,6 +444,11 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	if dryRun {
 		verb := map[Action]string{ActionInserted: "插入规则段到", ActionReplaced: "替换规则段于", ActionRemoved: "移除规则段于"}[action]
 		res.Message = "[dry-run] 将" + verb + " " + target
+		// dry-run 的 action/changed 描述的就是「真跑会发生什么」，预算警告同理：
+		// 预检脚本要能在这里看到问题。
+		if action != ActionRemoved {
+			res.Warning = harnessBudgetWarning(newText, harnessBudget)
+		}
 		return res, nil
 	}
 
@@ -446,12 +478,11 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 		return res, fmt.Errorf("写主档失败: %w", err)
 	}
 	// dsh / dsh-tui 只读主档前 65536 字节（docs/HARNESS.md）：规则段落在预算之外
-	// 时它根本看不见，而安装仍然成功——必须明确说出来。
-	const harnessBudget = 65536
-	if !remove && res.Offset >= harnessBudget {
-		res.Warning = fmt.Sprintf(
-			"规则段在偏移 %d 字节，超出 dsh 只读的前 %d 字节预算：dsh/dsh-tui 看不到它；建议把主档第一个二级标题前移，或换一份更短的主档",
-			res.Offset, harnessBudget)
+	// 时它根本看不见，而安装仍然成功——必须明确说出来。判据用「起始 + 块长」而不是
+	// 只看起始：跨过 65536 的规则段会被截断（dsh 读到没有 end marker 的半截），
+	// 比完全看不到更糟。
+	if !remove {
+		res.Warning = harnessBudgetWarning(newText, harnessBudget)
 	}
 	if remove {
 		if !restoredFromBackup {

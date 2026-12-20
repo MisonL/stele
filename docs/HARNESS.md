@@ -63,7 +63,7 @@ readlink ~/.codex/AGENTS.md ~/.codex/skills/stele
 grep -n 'project_doc_max_bytes' ~/.codex/config.toml
 
 # dsh：看 workspace instruction 是否被截断（预算 65536）
-python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'stele:start');print('偏移',i,'可见' if 0<=i<65536 else '不可见')"
+python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'stele:start');j=d.find(b'stele:end');print('偏移',i,'可见' if j>=0 and j+len(b'stele:end')<=65536 else '不可见/被截断')"
 
 # agy：本机未安装，装了之后看
 #   ~/.gemini/AGENTS.md 或项目内 AGENTS.md/GEMINI.md（单文件 <24000 字节）
@@ -99,6 +99,6 @@ python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'
 
 ### 卸载可逆性
 
-`install.sh --uninstall` 把主档逐字节还原到安装前状态（验收脚本第 7 步断言）。
+`install.sh --uninstall` 把主档逐字节还原到安装前状态（验收脚本第 7 步断言；`verify.sh` 第 8 步另断言大前言时的预算外警告）。
 注意基线必须是「未装过规则段且空行规范」的文件：从真实主档剥段后要归一连续空行，
 否则会差一个字节——那是基线不干净，不是产品缺陷。
