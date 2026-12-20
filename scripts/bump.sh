@@ -41,7 +41,7 @@ while [ $# -gt 0 ]; do
     --tag) MAKE_TAG=1 ;;
     --tag-current) TAG_CURRENT=1 ;;
     -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
-    *) die "未知参数：$1" ;;
+    *) printf 'bump.sh: 未知参数 %s\n用法: scripts/bump.sh PATCH|MINOR|MAJOR [--tag] | --set X.Y.Z | --tag-current\n' "$1" >&2; exit 2 ;;
   esac
   shift
 done

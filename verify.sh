@@ -10,7 +10,14 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 QUICK=0
-[ "${1:-}" = "--quick" ] && QUICK=1
+case "${1:-}" in
+  --quick) QUICK=1 ;;
+  "") : ;;
+  *)
+    printf 'verify.sh: 未知参数 %s\n用法: ./verify.sh [--quick]\n' "$1" >&2
+    exit 2
+    ;;
+esac
 
 # Go 的缓存目录可能已有值却不可写（外置盘、只读挂载、他人创建的缓存），
 # 这时直接构建会报 "operation not permitted"。探测不可写就换临时目录。

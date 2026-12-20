@@ -17,14 +17,19 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$HERE"
 
 QUIET=0
-case "${1:-}" in
-  --quiet) QUIET=1 ;;
-  "") : ;;
-  *)
-    printf 'changelog-audit: 未知参数 %s\n用法: scripts/changelog-audit.sh [--quiet]\n' "$1" >&2
-    exit 2
-    ;;
-esac
+for arg in "$@"; do
+  case "$arg" in
+    --quiet) QUIET=1 ;;
+    -h|--help)
+      sed -n '2,12p' "$0"
+      exit 0
+      ;;
+    *)
+      printf 'changelog-audit: 未知参数 %s\n用法: scripts/changelog-audit.sh [--quiet]\n' "$arg" >&2
+      exit 2
+      ;;
+  esac
+done
 
 say() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$*"; }
 bad=0

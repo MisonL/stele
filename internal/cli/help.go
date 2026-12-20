@@ -32,7 +32,8 @@ func (c *ctx) printHelp() {
   stele sync [--scope global] [--remote <url>] [--message <说明>] [--push] [--dry-run] [--json]
                                                               # 把 global 记忆同步到私有 git 仓库
   stele clean [--scope all|project|global] [--dry-run] [--json]  # 清掉崩溃残留（默认 all；只删两种前缀的普通文件）
-  stele rules install|uninstall [--dry-run]|status [--agents-file P]  # 管理全局主档里的规则段
+  stele rules install|uninstall [--dry-run] [--json] | status --agents-file P [--json]
+                                                              # 管理全局主档里的规则段
   stele skill install|uninstall [--dry-run] [--json]          # 管理 Agent skill（内容随二进制内嵌）
   stele skill status [--json]
   stele version [--verbose] [--json]
