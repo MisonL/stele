@@ -32,6 +32,9 @@ type fmLine struct {
 	key   string // 用户实际写的键名（可能是 name/desc 这类别名），写回时保留
 	canon string
 	value string
+	// cont 是 YAML 块标量（`title: >` / `when: |`）的续行原文。解析时折叠进 value，
+	// 写回时随该键一起重写；不认识的键则原样保留（raw + cont）。
+	cont []string
 }
 
 // ParseDoc 解析记忆文件内容。容忍无 frontmatter、多余字段、CRLF。
@@ -119,15 +122,16 @@ func renderFrontmatter(fm []fmLine, title, when string) string {
 				continue
 			}
 			titleAt = len(lines)
-			lines = append(lines, keyValue(keyOrDefault(l.key, "title"), title))
+			lines = appendKeyValue(lines, keyOrDefault(l.key, "title"), title)
 		case "when":
 			if when == "" || whenAt >= 0 {
 				continue
 			}
 			whenAt = len(lines)
-			lines = append(lines, keyValue(keyOrDefault(l.key, "when"), when))
+			lines = appendKeyValue(lines, keyOrDefault(l.key, "when"), when)
 		default:
 			lines = append(lines, l.raw)
+			lines = append(lines, l.cont...)
 		}
 	}
 	if title != "" && titleAt < 0 {
@@ -194,21 +198,91 @@ func quoteValue(v string) string {
 
 func parseFrontmatterLines(raw []string) []fmLine {
 	out := make([]fmLine, 0, len(raw))
-	for _, line := range raw {
-		line = strings.TrimRight(line, "\r")
+	for i := 0; i < len(raw); i++ {
+		line := strings.TrimRight(raw[i], "\r")
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			out = append(out, fmLine{raw: line})
 			continue
 		}
 		canon := canonicalKey(key)
-		if canon == "" {
-			out = append(out, fmLine{raw: line})
+		val := strings.TrimSpace(value)
+		if !isBlockIndicator(val) {
+			if canon == "" {
+				// 不认识的键：原样保留。
+				out = append(out, fmLine{raw: line})
+				continue
+			}
+			out = append(out, fmLine{raw: line, key: strings.TrimSpace(key), canon: canon, value: unquote(val)})
 			continue
 		}
-		out = append(out, fmLine{raw: line, key: strings.TrimSpace(key), canon: canon, value: unquote(strings.TrimSpace(value))})
+		// YAML 块标量：| 与 > 后面的缩进行属于这个键。把续行折叠成值，同时留着原文
+		// （不认识的键要原样写回；认识的键会整体重写成单行）。
+		var cont []string
+		j := i + 1
+		for ; j < len(raw); j++ {
+			next := strings.TrimRight(raw[j], "\r")
+			if strings.TrimSpace(next) == "" || next[0] == ' ' || next[0] == '\t' {
+				cont = append(cont, next)
+				continue
+			}
+			break
+		}
+		out = append(out, fmLine{
+			raw:   line,
+			key:   strings.TrimSpace(key),
+			canon: canon,
+			value: blockValue(val, cont),
+			cont:  cont,
+		})
+		i = j - 1
 	}
 	return out
+}
+
+// isBlockIndicator 判断 `key:` 后面的值是不是 YAML 块标量指示符（|、> 及其修饰）。
+func isBlockIndicator(v string) bool {
+	if v == "" || (v[0] != '|' && v[0] != '>') {
+		return false
+	}
+	// 头部允许 chomping（+/-）与缩进指示符（1-9 位数字），两者顺序不限：
+	// `|`、`|-`、`|2`、`|+2`、`|2-` 都是合法的块标量头。
+	rest := v[1:]
+	digits, signs := 0, 0
+	for _, r := range rest {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '+' || r == '-':
+			signs++
+		default:
+			return false
+		}
+	}
+	if signs > 1 {
+		return false
+	}
+	_ = digits
+	return true
+}
+
+// blockValue 把块标量的续行折叠成字符串：`>` 折成空格，`|` 保留换行；
+// 目的是别再把 `>` 当成标题。
+func blockValue(indicator string, cont []string) string {
+	keepBreaks := strings.HasPrefix(indicator, "|")
+	var parts []string
+	for _, line := range cont {
+		line = strings.TrimRight(line, "\r")
+		line = strings.TrimLeft(line, " \t")
+		parts = append(parts, line)
+	}
+	for len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if keepBreaks {
+		return strings.TrimSpace(strings.Join(parts, "\n"))
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
 // canonicalKey 把工具认识的键（含历史别名）归一到 title / when。
@@ -424,4 +498,17 @@ func looksLikeDate(v string) bool {
 		}
 	}
 	return true
+}
+
+// appendKeyValue 写一个标量键；值里带换行时写成块标量（`key: |` + 缩进续行），
+// 否则用 keyValue。块标量在解析侧会折叠回同一个值，往返稳定。
+func appendKeyValue(lines []string, key, val string) []string {
+	if strings.Contains(val, "\n") {
+		lines = append(lines, key+": |")
+		for _, line := range strings.Split(val, "\n") {
+			lines = append(lines, "  "+line)
+		}
+		return lines
+	}
+	return append(lines, keyValue(key, val))
 }

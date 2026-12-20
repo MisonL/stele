@@ -241,3 +241,78 @@ func TestYAMLScalarTitlesAreQuoted(t *testing.T) {
 		}
 	}
 }
+
+// YAML 块标量（title: > / when: |）要按值解析，写回时整体重写成合法单行；不认识的键
+// 的块标量要原样保留（以前 title 会被读成 ">"，续行变成悬空垃圾）。
+func TestBlockScalarFrontmatter(t *testing.T) {
+	const src = `---
+title: >
+  folded long title
+when: |
+  line one
+  line two
+notes: |
+  keep me
+  indented
+---
+body
+`
+	d := ParseDoc("x.md", src)
+	if d.Title != "folded long title" {
+		t.Fatalf("title 应折叠成 folded long title，实际 %q", d.Title)
+	}
+	if d.When != "line one line two" {
+		t.Fatalf("when 应折叠（单行化），实际 %q", d.When)
+	}
+	if d.Body != "body" {
+		t.Fatalf("正文被块标量吞了: %q", d.Body)
+	}
+	// 改标题：写回后 title 是单行，when 合法，不认识的块标量原样保留。
+	d2 := ParseDoc("x.md", RenderDoc(Doc{Title: "新标题", When: d.When, Body: d.Body, fm: d.fm, HasFrontmatter: true}))
+	if d2.Title != "新标题" {
+		t.Fatalf("写回后再读标题不对: %q", d2.Title)
+	}
+	out := RenderDoc(Doc{Title: "新标题", When: d.When, Body: d.Body, fm: d.fm, HasFrontmatter: true})
+	if strings.Contains(out, "title: >") || strings.Contains(out, "folded long title") {
+		t.Fatalf("title 的块标量应被整体重写，不能留续行:\n%s", out)
+	}
+	if !strings.Contains(out, "notes: |") || !strings.Contains(out, "  keep me") || !strings.Contains(out, "  indented") {
+		t.Fatalf("不认识的块标量应原样保留:\n%s", out)
+	}
+	// YAML 合法性用最简单的检查：title 行必须是单行、且没有孤立的续行。
+	if strings.Count(out, "title:") != 1 {
+		t.Fatalf("title 键应恰好一个:\n%s", out)
+	}
+	// 只读不写：ParseDoc 不碰格式。
+	if again := ParseDoc("x.md", out); again.Title != "新标题" || again.When != "line one line two" {
+		t.Fatalf("写回后往返不稳定: %q %q", again.Title, again.When)
+	}
+}
+
+// 缩进指示符（|2 / |+2）也是合法块标量头；不认识的键的块标量里出现 `when:` 不能当
+// 真键（以前续行会被逐行解析，把块里的内容读成 when，写回时还把块清空）。
+func TestBlockScalarIndentAndUnknownKey(t *testing.T) {
+	ind := ParseDoc("a.md", "---\ntitle: |2\n  indented title\nwhen: x\n---\nbody\n")
+	if ind.Title != "indented title" {
+		t.Fatalf("title: |2 应折叠成 indented title，实际 %q", ind.Title)
+	}
+	out := RenderDoc(Doc{Title: ind.Title, When: ind.When, Body: ind.Body, fm: ind.fm, HasFrontmatter: true})
+	if strings.Contains(out, "title: |2") || strings.Contains(out, "  indented title") {
+		t.Fatalf("写回后不该留缩进指示符/悬空续行:\n%s", out)
+	}
+	if again := ParseDoc("a.md", out); again.Title != "indented title" || again.When != "x" {
+		t.Fatalf("往返不稳定: %q %q", again.Title, again.When)
+	}
+
+	unk := ParseDoc("b.md", "---\ntitle: t\nwhen: w\nnotes: |\n  when: 每次发布\n  keep me\n---\nbody\n")
+	if unk.When != "w" {
+		t.Fatalf("块标量里的 when: 不该被当成真键，实际 %q", unk.When)
+	}
+	out2 := RenderDoc(Doc{Title: "新", When: unk.When, Body: unk.Body, fm: unk.fm, HasFrontmatter: true})
+	if !strings.Contains(out2, "notes: |") || !strings.Contains(out2, "  when: 每次发布") || !strings.Contains(out2, "  keep me") {
+		t.Fatalf("不认识的块标量应原样保留:\n%s", out2)
+	}
+	if !strings.Contains(out2, "when: w") {
+		t.Fatalf("真 when 应保留:\n%s", out2)
+	}
+}
