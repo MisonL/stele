@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- `stele clean` 会删掉「改名崩溃后唯一的一份记忆」：改名先把旧文件移成
+  `.stele-trash-<X>`、再写新文件；在这两步之间被强杀/断电时，trash 就是该记忆唯一
+  的一份内容。此前 `ls` 看不见它、`doctor` 说「确认无正在进行的写入后可删」、
+  `clean` 直接删掉并 exit 0。现在 `clean` 默认跳过「目标 `<X>` 已不存在」的 trash
+  残留并在输出/`--json` 的 `skipped` 里点名（`--force` 才删），`doctor` 报
+  `orphan_trash` 阻断级，提示先 `mv` 回原文件名确认。
+- `stele clean` 的失败态报告不实：删除失败时 stdout 仍打印「没有残留文件」（文件还在），
+  `--dry-run` 说「将删除」而真跑因权限失败。现在失败时只说错误，`--dry-run` 在目录
+  不可写时提前提示。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →

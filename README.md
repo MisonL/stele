@@ -94,9 +94,9 @@ stele ls
 | `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
 | `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼） |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
-| `stele doctor` | 只读体检。**阻断（exit 1）**：缺标题、超过 32KB、命中密钥、保留名、id 撞车、改名/原子写残留；**提示级（不影响退出码）**：缺 when、偏大（8KB 起）、文件名不规范、when 不像触发条件、跨作用域同名、孤儿目录、读不动的文件与目录、目录权限过宽 |
+| `stele doctor` | 只读体检。**阻断（exit 1）**：缺标题、超过 32KB、命中密钥、保留名、id 撞车、改名/原子写残留、改名中断且目标已丢失的残留（`orphan_trash`，可能是唯一副本）；**提示级（不影响退出码）**：缺 when、偏大（8KB 起）、文件名不规范、when 不像触发条件、跨作用域同名、孤儿目录、读不动的文件与目录、目录权限过宽 |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
-| `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
+| `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列。`--force` 才删「目标记忆已不存在」的改名残留（默认跳过并提示先 `mv` 回去——那可能是唯一副本） |
 | `stele skill install\|uninstall [--dry-run] [--json]`、`stele skill status [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
 | `stele rules install\|uninstall [--dry-run]`、`stele rules status [--agents-file P] [--json]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`）；`--dry-run` 只属于 `install|uninstall` |
 

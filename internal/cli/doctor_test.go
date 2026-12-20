@@ -150,6 +150,13 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-999"), []byte("旧内容"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// 有目标的改名残留（正常的两步之间崩溃）→ unfinished_rename。
+	if err := os.WriteFile(filepath.Join(dir, "renamed.md"), []byte("---\ntitle: r\nwhen: w\n---\n\n新\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-renamed.md"), []byte("旧\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
 	if code != 1 {
@@ -158,8 +165,11 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 	if !strings.Contains(out, ".stele-tmp-123456: 原子写中断留下的临时文件") {
 		t.Fatalf("应报告原子写残留:\n%s", out)
 	}
-	if !strings.Contains(out, ".stele-trash-999: 改名中断留下的残留文件") {
+	if !strings.Contains(out, ".stele-trash-renamed.md: 改名中断留下的残留文件") {
 		t.Fatalf("应报告改名残留:\n%s", out)
+	}
+	if !strings.Contains(out, ".stele-trash-999: 改名中断，且目标记忆已不存在") {
+		t.Fatalf("目标已不存在的 trash 应报成 orphan_trash:\n%s", out)
 	}
 }
 

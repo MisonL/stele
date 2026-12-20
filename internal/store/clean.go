@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -32,6 +33,10 @@ type Leftover struct {
 	File string `json:"file"`
 	Kind string `json:"kind"` // trash | tmp
 	Size int64  `json:"size"`
+	// Orphan 为 true 表示这是改名的 trash 残留，但它对应的目标文件已经不存在：
+	// 改名在「移动旧文件」与「写新文件」之间被强杀/断电时就是这个状态，这份 trash
+	// 可能是该记忆唯一的一份内容。doctor 会点名、clean 默认不删。
+	Orphan bool `json:"orphan,omitempty"`
 }
 
 // Leftovers 列出残留的中间态文件（只读、不取锁）。
@@ -60,41 +65,102 @@ func (sc *Scope) Leftovers() ([]Leftover, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		out = append(out, Leftover{File: name, Kind: kind, Size: info.Size()})
+		it := Leftover{File: name, Kind: kind, Size: info.Size()}
+		if kind == "trash" {
+			it.Orphan = trashTargetMissing(sc.Dir, name)
+		}
+		out = append(out, it)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].File < out[j].File })
 	return out, nil
 }
 
+// trashOriginal 把 `.stele-trash-<X>`（或 `<X>.<n>`）还原成 X。
+func trashOriginal(name string) string {
+	rest := strings.TrimPrefix(name, TrashPrefix)
+	if i := strings.LastIndexByte(rest, '.'); i > 0 {
+		if _, err := strconv.Atoi(rest[i+1:]); err == nil {
+			rest = rest[:i]
+		}
+	}
+	return rest
+}
+
+// IsOrphanTrash 判断给定的 trash 残留对应的目标记忆是否已不存在（供 doctor 使用）。
+func IsOrphanTrash(dir, name string) bool { return trashTargetMissing(dir, name) }
+
+// trashTargetMissing 判断 trash 残留对应的目标记忆是否已经不存在。
+func trashTargetMissing(dir, name string) bool {
+	orig := trashOriginal(name)
+	if orig == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, orig))
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // CleanLeftovers 在目录锁内删除残留的中间态文件，返回删掉的文件。
+//
+// force=false 时跳过「目标文件已不存在」的 trash 残留：那可能是崩溃前唯一的一份
+// 记忆（改名先移动旧文件、再写新文件），删掉就真没了。force=true 才删。
 //
 // 持锁的意义：Add/Edit/Remove 都在锁内写临时文件，拿到锁时目录里不会再有「正在写」
 // 的临时文件——剩下的都是上次崩溃/强杀的残留，可以安全删。目录不存在时什么都不做
 // （也不建目录）。
 //
 // dryRun 不取锁也不建任何东西（锁文件本身也是目录里的新文件），只列出来。
-func (sc *Scope) CleanLeftovers(dryRun bool) ([]Leftover, error) {
-	if dryRun {
-		return sc.Leftovers()
-	}
+// 返回值：removed 是删掉（或 dry-run 时将删）的项；skipped 是因「目标已不存在、
+// 可能是唯一副本」而跳过的项（force=false 时）。
+func (sc *Scope) CleanLeftovers(dryRun, force bool) (removed, skipped []Leftover, err error) {
 	if _, err := os.Stat(sc.Dir); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
+	}
+	if dryRun {
+		items, err := sc.Leftovers()
+		if err != nil {
+			return nil, nil, err
+		}
+		removed, skipped := partitionOrphans(items, force)
+		return removed, skipped, nil
 	}
 	unlock, err := sc.Lock()
 	if err != nil {
-		return nil, fmt.Errorf("获取目录锁失败: %w", err)
+		return nil, nil, fmt.Errorf("获取目录锁失败: %w", err)
 	}
 	defer unlock()
 	items, err := sc.Leftovers()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	removed := make([]Leftover, 0, len(items))
-	for _, it := range items {
+	removed, skipped = partitionOrphans(items, force)
+	for _, it := range removed {
 		if err := os.Remove(filepath.Join(sc.Dir, it.File)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, &CleanFileError{File: it.File, Err: err}
+			return trimmedRemoved(removed, it), skipped, &CleanFileError{File: it.File, Err: err}
+		}
+	}
+	return removed, skipped, nil
+}
+
+// partitionOrphans 把残留分成「可以删」与「孤儿（可能是唯一副本）」，保持原顺序。
+func partitionOrphans(items []Leftover, force bool) (removed, skipped []Leftover) {
+	for _, it := range items {
+		if it.Orphan && !force {
+			skipped = append(skipped, it)
+			continue
 		}
 		removed = append(removed, it)
 	}
-	return removed, nil
+	return removed, skipped
+}
+
+// trimmedRemoved 只保留实际删成功的项（失败那一项及之后的都没删）。
+func trimmedRemoved(planned []Leftover, failed Leftover) []Leftover {
+	out := make([]Leftover, 0, len(planned))
+	for _, it := range planned {
+		if it.File == failed.File {
+			break
+		}
+		out = append(out, it)
+	}
+	return out
 }

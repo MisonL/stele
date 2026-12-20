@@ -172,6 +172,9 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
 - **假定本地文件系统**：`flock` 在 NFS/SMB 上语义不可靠；把 `~/.stele` 放到网络家目录时，
   并发保护会退化（读取不受影响）。`doctor` 会发现改名与原子写残留（`.stele-trash-*` / `.stele-tmp-*`），
   但不会修复它（doctor 只读；清理走 `stele clean`，它在目录锁内只删这两种前缀的普通文件）。
+  例外是 `.stele-trash-<X>` 而 `<X>` 已不存在的孤儿残留：改名先移走旧文件再写新文件，
+  这中间崩溃时它就是该记忆唯一的一份内容——`clean` 默认跳过（`--force` 才删），
+  `doctor` 报 `orphan_trash` 阻断级并提示先 `mv` 回原文件名确认。
 - 已知限制：`Read` 回显的文件名取自用户输入而非磁盘真实名（大小写不敏感文件系统上
   `cat FOO` 回显 `FOO` 而真实文件是 `foo`）；危害仅限显示，`doctor` 的 `id_collision`
   检查能发现真正的遮蔽冲突。
