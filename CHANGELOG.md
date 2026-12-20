@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
+  `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
+  也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →
+  真实索引对齐」，网络推送前先放锁（push 最长 60 秒，不该让 add/edit/rm 陪着等）；
+  `--dry-run` 不取锁（锁会建 `.stele.lock`，dry-run 承诺不写盘）。
+
 ## [0.5.4] - 2026-12-20
 
 ### Added

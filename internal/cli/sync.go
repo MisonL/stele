@@ -50,8 +50,37 @@ func (c *ctx) runSync(argv []string) int {
 	}
 	dir := c.store.GlobalDir()
 	dry := p.boolean("dry-run")
+	releaseLock := func() {}
+
+	if !dry {
+		// 真跑要写（.gitignore、.git、git 索引），必须与 add/edit/rm 共用同一把
+		// 目录锁：并发 sync 会在首次初始化时互撞（git init 复制模板报 File exists），
+		// 与写入并发时扫描到的清单也可能过期。dry-run 不锁（锁会创建 .stele.lock，
+		// 而 dry-run 承诺不写盘）。
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return c.fail("创建全局目录失败: %v", err)
+		}
+		// 已存在的目录也收紧到 0700（与 add/edit/rm 的写路径同一承诺）。
+		store.TightenDirMode(dir)
+		unlock, err := c.store.GlobalScope().Lock()
+		if err != nil {
+			return c.fail("获取目录锁失败: %v", err)
+		}
+		// push 是网络操作（最长 60s），不该让写记忆的 add/edit/rm 陪着等：
+		// 提交完成、真实索引对齐后就解锁（见第 6 步之前）。这里用闭包而不是
+		// 直接 defer unlock()，因为提前解锁后 defer 不能再解一次。
+		released := false
+		releaseLock = func() {
+			if !released {
+				released = true
+				unlock()
+			}
+		}
+		defer func() { releaseLock() }()
+	}
 
 	// 1. 密钥扫描：人手改的文件不受写入守卫保护，提交前必须再扫一遍。
+	// 放在锁内（真跑时）：扫描清单与随后提交的内容必须是同一份快照。
 	files, secretHits, scanErr := scanSyncSources(dir)
 	if scanErr != nil {
 		return c.fail("%v", scanErr)
@@ -65,16 +94,9 @@ func (c *ctx) runSync(argv []string) int {
 		return 1
 	}
 
+	// dry-run 不写盘：一个「只是看看」的命令不该在用户家目录里建出
+	// ~/.stele/global（连目录都不该有），所以建目录只在上面真跑的分支里做。
 	res := syncResult{Dir: dir, Files: len(files), DryRun: dry}
-	if !dry {
-		// dry-run 不写盘：一个「只是看看」的命令不该在用户家目录里建出
-		// ~/.stele/global（连目录都不该有）。
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return c.fail("创建全局目录失败: %v", err)
-		}
-		// 已存在的目录也收紧到 0700（与 add/edit/rm 的写路径同一承诺）。
-		store.TightenDirMode(dir)
-	}
 
 	// 2. 没仓库就初始化，并忽略锁文件与临时文件。
 	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
@@ -209,6 +231,9 @@ func (c *ctx) runSync(argv []string) int {
 	if out, err := git(dir, "rev-parse", "--short", "HEAD"); err == nil {
 		res.Commit = strings.TrimSpace(out)
 	}
+
+	// 网络推送前先放锁：add/edit/rm 不该被一次 push 卡住 60 秒。
+	releaseLock()
 
 	// 6. 推送（显式 --push 才做，永不 force）。
 	if p.boolean("push") {

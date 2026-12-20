@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"stele/internal/store"
@@ -745,5 +746,39 @@ func TestSyncCleansTempIndexDir(t *testing.T) {
 		if strings.HasPrefix(e.Name(), "stele-sync-idx-") {
 			t.Fatalf("临时索引目录没清掉: %s", e.Name())
 		}
+	}
+}
+
+// 并发 sync 不能互撞：首次初始化时两个进程同时 git init 会有一个失败
+// （cannot copy templates/description: File exists）。现在真跑在目录锁内串行。
+func TestConcurrentSyncSerializes(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "并发", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	// 直接用 CLI 的两个进程会很慢；这里在同一进程里起两个 runSync 协程，
+	// 锁是 flock（按 fd），同进程两个 fd 也会互斥。
+	bin := []string{"sync", "--scope", "global"}
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var out, errOut strings.Builder
+			codes[i] = run(bin, &out, &errOut, strings.NewReader(""))
+		}(i)
+	}
+	wg.Wait()
+	if codes[0] != 0 || codes[1] != 0 {
+		t.Fatalf("并发 sync 应都成功: %v", codes)
+	}
+	gdir := filepath.Join(home, "global")
+	cmd := exec.Command("git", "-c", "core.quotepath=false", "log", "--oneline")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if b, err := cmd.CombinedOutput(); err != nil || strings.Count(string(b), "\n") < 1 {
+		t.Fatalf("应至少有一个提交: %v\n%s", err, b)
 	}
 }
