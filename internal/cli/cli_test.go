@@ -1332,3 +1332,81 @@ func TestCatUnreadableEscapesOSErrorPath(t *testing.T) {
 		t.Fatalf("OS 错误里的路径也要转义: %q", errOut)
 	}
 }
+
+// ls 打印的 id 必须一律能回读：前导空格、`x.md.md`、字面反斜杠（`a\x41.md`）。
+// 以前这些名字在 cat/edit/rm 里都不可达（TrimSpace / 反转义 / 去 ext 三处有损归一）。
+func TestListedIDsUsableForOddFileNames(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		" lead.md":  "前导空格",
+		"x.md.md":   "双后缀",
+		"a\\x41.md": "字面反斜杠",
+		"aA.md":     "转义解码后的名字",
+	}
+	for name, body := range files {
+		raw := "---\ntitle: " + name + "\nwhen: 触发\n---\n\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(gdir, name), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global", "--json")
+	if code != 0 {
+		t.Fatalf("ls 失败: %d %s", code, errOut)
+	}
+	var items []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("JSON 解析失败: %v\n%s", err, out)
+	}
+	if len(items) != len(files) {
+		t.Fatalf("ls 应列出 %d 条，实际 %d: %+v", len(files), len(items), items)
+	}
+	want := map[string]string{
+		" lead":  "前导空格",
+		"x.md":   "双后缀",
+		"a\\x41": "字面反斜杠",
+		"aA":     "转义解码后的名字",
+	}
+	for _, it := range items {
+		body, ok := want[it.ID]
+		if !ok {
+			t.Fatalf("出现了预期外的 id %q", it.ID)
+		}
+		code, out, errOut := runCLI(t, "", "cat", it.ID, "--scope", "global")
+		if code != 0 {
+			t.Fatalf("ls 的 id %q 应能 cat: %d %s", it.ID, code, errOut)
+		}
+		if !strings.Contains(out, body) {
+			t.Fatalf("cat %q 读到的不是 %q 那份:\n%s", it.ID, body, out)
+		}
+	}
+	// 字面优先：`a\x41` 指向字面文件，不该被解码成 `aA` 那份。
+	if code, out, _ := runCLI(t, "", "cat", "a\\x41", "--scope", "global"); code != 0 || !strings.Contains(out, "字面反斜杠") {
+		t.Fatalf("字面文件名应优先于转义解码: %d\n%s", code, out)
+	}
+	// 带前导空格的 id 也能 edit/rm（需要 etag）。
+	_, out, _ = runCLI(t, "", "cat", " lead", "--scope", "global")
+	etag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "edit", " lead", "--scope", "global", "--etag", etag, "改过"); code != 0 {
+		t.Fatalf("前导空格的 id 应能 edit: %d %s", code, errOut)
+	}
+	_, out, _ = runCLI(t, "", "cat", " lead", "--scope", "global")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if code, _, errOut := runCLI(t, "", "rm", " lead", "--scope", "global", "--etag", etag); code != 0 {
+		t.Fatalf("前导空格的 id 应能 rm: %d %s", code, errOut)
+	}
+}

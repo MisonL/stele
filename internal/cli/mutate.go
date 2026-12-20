@@ -269,7 +269,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 	wantScope, file := parseRef(raw)
 
 	// id 不合法（空、含路径分隔符、保留名、非 .md）是用法错误，不是「记忆不存在」。
-	if err := store.ValidateReadName(fileNameOf(file)); err != nil {
+	if err := store.ValidateReadName(primaryName(file)); err != nil {
 		return nil, "", "", c.usage("ID 不合法: %v", err)
 	}
 	// --scope all 在写路径上没有意义：写必须落到一个具体作用域。
@@ -293,15 +293,22 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		return nil
 	}
 
-	// 显式作用域也要解析文件名：add 会把标题空格转成下划线落盘，
-	// 用户拿标题原文来改是同一种常见输入。
-	resolveIn := func(sc *store.Scope, name string) string {
-		if _, err := sc.Read(name); err == nil {
-			return name
+	// 显式作用域也要解析文件名：ls 打印的 id 可能带首尾空格/转义形式，用户拿标题
+	// 原文来改也是常见输入——按候选顺序试，第一个命中的就是目标文件。
+	resolveIn := func(sc *store.Scope, raw string) string {
+		for _, name := range idCandidates(raw) {
+			if _, err := sc.Read(name); err == nil {
+				return name
+			}
 		}
-		if slug := guard.Slug(idOf(name)) + ".md"; slug != name {
-			if _, err := sc.Read(slug); err == nil {
-				return slug
+		for _, name := range idCandidates(raw) {
+			base := strings.TrimSuffix(name, filepath.Ext(name))
+			if slug := guard.Slug(base); slug != "" && slug != base {
+				if cand := slug + ".md"; cand != name {
+					if _, err := sc.Read(cand); err == nil {
+						return cand
+					}
+				}
 			}
 		}
 		return ""

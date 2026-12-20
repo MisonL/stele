@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- `ls` 打印的 id 不总能拿去 `cat`/`edit`/`rm`：三处各自做有损归一——`normalizeID` 先
+  `TrimSpace`（吃掉前导/尾随空格）、`unescapeID` 无条件反转义（字面 `a\x41.md` 被当成
+  `aA.md`）、`Entry.ID()` 去掉最后一个扩展名（`x.md.md` 显示成 `x.md`）。这些文件在
+  CLI 里不可达，`doctor` 却对前导空格说「不影响读取」。现在解析按「字面 → 去首尾空格 →
+  还原 `\xNN` → 补 `.md`」的候选顺序逐个试，字面文件优先；读路径也允许 unix 上的反斜杠
+  文件名（Windows 仍拒，那里它是路径分隔符）。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →

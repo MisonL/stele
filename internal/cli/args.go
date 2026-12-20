@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -69,30 +68,19 @@ func (p *parsed) boolean(name string) bool {
 	return p.bools[name]
 }
 
-// normalizeID 让 add 之后从 ls 复制出来的 id 能直接用于 cat/edit/rm。
-// ls 展示的是去后缀的 id，这里补回 .md；已经带 .md 的原样返回。
-func normalizeID(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return s
-	}
-	s = unescapeID(s)
-	if strings.EqualFold(filepath.Ext(s), ".md") {
-		return s
-	}
-	return s + ".md"
-}
-
-// parseRef 解析「可选的 scope/ 前缀 + id」。
+// parseRef 解析「可选的 scope/ 前缀 + 原始 id」。
 // scope 只认 project / global / all；其它前缀整串当 id（保护手写的怪文件名，
 // 最终由文件名校验报出「不能包含 /」这种更准确的错）。
+//
+// id 不做归一化：ls 打印的 id 可能带首尾空格、反斜杠或 `.md.md` 这类形状，
+// 归一化（trim / 反转义 / 补后缀）会改变它指向的文件。归一化只在真查文件时按
+// 候选顺序尝试（见 idCandidates）。
 func parseRef(raw string) (scope, id string) {
-	raw = strings.TrimSpace(raw)
 	if i := strings.IndexByte(raw, '/'); i > 0 {
 		switch head := raw[:i]; head {
 		case "project", "global", "all":
-			return head, normalizeID(raw[i+1:])
+			return head, raw[i+1:]
 		}
 	}
-	return "", normalizeID(raw)
+	return "", raw
 }
