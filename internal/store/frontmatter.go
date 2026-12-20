@@ -242,6 +242,10 @@ func parseFrontmatterLines(raw []string) []fmLine {
 
 // isBlockIndicator 判断 `key:` 后面的值是不是 YAML 块标量指示符（|、> 及其修饰）。
 func isBlockIndicator(v string) bool {
+	// 块标量头后面允许跟注释（YAML 要求 `#` 前有空白，如 `title: | # 说明`）。
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = strings.TrimSpace(v[:i])
+	}
 	if v == "" || (v[0] != '|' && v[0] != '>') {
 		return false
 	}
