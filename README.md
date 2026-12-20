@@ -155,6 +155,18 @@ when: 涉及生产发布或上线交接时触发
 
 三段文本是同一份真源，所以「五个 harness」在磁盘上是三条软链加一个 import，没有第二份副本。
 
+**这三条入口要自己建**（`install.sh` 只写二进制、skill 与 `~/.agents/AGENTS.md`，
+不新建也不修改别的 harness 配置；检测不到时它会在输出里给出可直接粘贴的命令）：
+
+```sh
+ln -sfn ~/.agents/AGENTS.md ~/.codex/AGENTS.md    # Codex CLI
+ln -sfn ~/.agents/AGENTS.md ~/.dsh/AGENTS.md      # dsh / dsh-tui
+printf '@~/.agents/AGENTS.md\n' >> ~/.claude/CLAUDE.md   # Claude Code（已存在就编辑，别重复追加）
+```
+
+新机器上只装 `stele` 而不建这些入口时，Codex / dsh / Claude Code 读不到规则段
+（dsh 又不支持 skill，等于对它完全不可见）。
+
 ## 设计取舍
 
 **文件是真相，CLI 是渲染器。** 见上。

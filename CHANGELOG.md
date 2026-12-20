@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- README/HARNESS 把「五个 harness 共用一份主档」写得像安装产物，但 `install.sh` 只写二进制、
+  skill 与 `~/.agents/AGENTS.md`，从不创建 `~/.codex/AGENTS.md`、`~/.dsh/AGENTS.md` 两条软链
+  与 `~/.claude/CLAUDE.md` 的 `@import`——新机器上 Codex/dsh/Claude Code 实际读不到规则，
+  而验收脚本自己造出入口再断言「就绪」，把这个缺口盖住了。现在 README/HARNESS 明确写「入口
+  要自己建」并给出命令；`install.sh` 检测缺失后打印可直接粘贴的命令（不自动改别人的配置）；
+  `tests/acceptance.sh` 第 2 步断言有提示且没有自动创建。
 - `stele clean` 会删掉「改名崩溃后唯一的一份记忆」：改名先把旧文件移成
   `.stele-trash-<X>`、再写新文件；在这两步之间被强杀/断电时，trash 就是该记忆唯一
   的一份内容。此前 `ls` 看不见它、`doctor` 说「确认无正在进行的写入后可删」、

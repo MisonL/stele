@@ -94,8 +94,13 @@ cp -R "$HERE" "$BUILD"
 rm -rf "$BUILD/.git" 2>/dev/null || true
 
 say "假 HOME 里执行 install.sh"
-( cd "$BUILD" && HOME="$FAKE" ./install.sh > /dev/null ) || die "install.sh 失败"
+( cd "$BUILD" && HOME="$FAKE" ./install.sh > "$WORK/install.out" 2>&1 ) || die "install.sh 失败"
 [ -x "$FAKE/.local/bin/stele" ] || die "二进制未安装"
+# harness 规则入口不是安装产物：应提示缺失，且绝不自动创建。
+grep -q 'harness 的规则入口' "$WORK/install.out" || die "install.sh 应提示 harness 规则入口"
+[ ! -e "$FAKE/.codex/AGENTS.md" ] || die "install.sh 不该自动建 codex 入口"
+[ ! -e "$FAKE/.dsh/AGENTS.md" ] || die "install.sh 不该自动建 dsh 入口"
+[ ! -e "$FAKE/.claude/CLAUDE.md" ] || die "install.sh 不该自动建 claude CLAUDE.md"
 [ -f "$FAKE/.agents/skills/stele/SKILL.md" ] || die "skill 未安装"
 [ -L "$FAKE/.claude/skills/stele" ] || die "claude skill 软链未建立"
 [ -L "$FAKE/.codex/skills/stele" ] || die "codex skill 软链未建立"

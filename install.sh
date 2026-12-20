@@ -185,6 +185,36 @@ else
   "$RB" rules install --agents-file "$RULES"
 fi
 
+# harness 规则入口不在 install.sh 的职责里（不碰别的 harness 配置），但新机器上少了
+# 它们等于「装了却读不到规则」。这里只检测 + 给出可直接粘贴的命令。
+say ""
+say "- 各 harness 的规则入口（stele 不新建这些文件，只提示）"
+missing=0
+if [ ! -e "$HOME/.codex/AGENTS.md" ]; then
+  missing=1
+  say "  Codex CLI 缺入口：ln -sfn $RULES $HOME/.codex/AGENTS.md"
+fi
+if [ ! -e "$HOME/.dsh/AGENTS.md" ]; then
+  missing=1
+  say "  dsh / dsh-tui 缺入口：ln -sfn $RULES $HOME/.dsh/AGENTS.md"
+fi
+claude_ok=0
+if [ -f "$HOME/.claude/CLAUDE.md" ]; then
+  if grep -qF "@$RULES" "$HOME/.claude/CLAUDE.md" 2>/dev/null \
+    || grep -qF "@~/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md" 2>/dev/null; then
+    claude_ok=1
+  fi
+fi
+if [ "$claude_ok" -eq 0 ]; then
+  missing=1
+  say "  Claude Code 缺 import：在 $HOME/.claude/CLAUDE.md 里加一行 @$RULES"
+fi
+if [ "$missing" -eq 0 ]; then
+  say "  三条入口都在（codex / dsh 软链 + claude import）"
+else
+  say "  以上只是提示，命令由你确认后执行；stele 不会自动改别的 harness 配置。"
+fi
+
 say ""
 say "完成。验证："
 say "  stele ls; stele doctor"
