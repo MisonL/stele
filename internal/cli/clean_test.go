@@ -23,9 +23,10 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 		}
 	}
 	write("ok.md", "---\ntitle: 正常\nwhen: 触发\n---\n\n正文\n")
-	// 改名残留：目标文件还在（正常的两步之间崩溃），可以安全删。
-	write("old.md", "---\ntitle: 旧\nwhen: 触发\n---\n\n旧内容\n")
-	write(".stele-trash-old.md", "旧内容\n")
+	// 改名残留：目标文件还在、内容与它一致（崩溃在「写新文件」与「删 trash」之间），可安全删。
+	oldBody := "---\ntitle: 旧\nwhen: 触发\n---\n\n旧内容\n"
+	write("old.md", oldBody)
+	write(".stele-trash-old.md", oldBody)
 	write(".stele-tmp-123456", "半截\n")
 	if err := os.MkdirAll(filepath.Join(gdir, ".stele-trash-dir"), 0o700); err != nil {
 		t.Fatal(err)
@@ -199,13 +200,18 @@ func TestCleanPartialFailureReportsRemoved(t *testing.T) {
 	// 用 subprocess 不可行——这里改用间接验证：把 remove 失败的路径交给 store 单测，
 	// CLI 这一层验证「有失败时仍输出已删项」用一个不可删的硬链接目标不可行。
 	// 因此这里验证 --json 在无残留时是 []，以及全部成功时的形状。
-	for _, name := range []string{".stele-tmp-a", ".stele-trash-b.md"} {
+	// trash 残留要有目标文件、且内容与它一致才算「可安全删除」
+	// （trash 名是 .stele-trash-<原文件名>）。
+	bBody := "---\ntitle: b\nwhen: w\n---\n\nx\n"
+	if err := os.WriteFile(filepath.Join(gdir, "b.md"), []byte(bBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".stele-tmp-a"} {
 		if err := os.WriteFile(filepath.Join(gdir, name), []byte("x\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// trash 残留要有目标文件才算「可安全删除」（trash 名是 .stele-trash-<原文件名>）。
-	if err := os.WriteFile(filepath.Join(gdir, "b.md"), []byte("---\ntitle: b\nwhen: w\n---\n\nx\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-b.md"), []byte(bBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut := runCLI(t, "", "clean", "--scope", "global", "--json")
@@ -364,6 +370,69 @@ func TestCleanSkipsOrphanTrashUnlessForced(t *testing.T) {
 	}
 }
 
+// 目标文件回来了、但 trash 内容与它不同：可能是崩溃前未合并的旧版本，clean 默认也跳过。
+func TestCleanSkipsDivergedTrashUnlessForced(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newBody := "---\ntitle: 审批\nwhen: 涉及发版时\n---\n\n新内容\n"
+	oldBody := "---\ntitle: 审批\nwhen: 涉及发版时\n---\n\n旧内容（未合并）\n"
+	if err := os.WriteFile(filepath.Join(gdir, "审批.md"), []byte(newBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diverged := filepath.Join(gdir, ".stele-trash-审批.md")
+	if err := os.WriteFile(diverged, []byte(oldBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 内容相同的 trash 仍按普通残留删掉，不能因为新判据把可清的东西也留下。
+	same := filepath.Join(gdir, ".stele-trash-审批.md.1")
+	if err := os.WriteFile(same, []byte(newBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runCLI(t, "", "clean", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("clean 失败: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(diverged); err != nil {
+		t.Fatalf("内容不同的残留不该被删: %v", err)
+	}
+	if _, err := os.Stat(same); !os.IsNotExist(err) {
+		t.Fatalf("内容相同的残留应被删: %v", err)
+	}
+	if !strings.Contains(out, "内容与它不同") || !strings.Contains(out, "--force") {
+		t.Fatalf("应说明跳过原因与 --force:\n%s", out)
+	}
+
+	// JSON：skipped 带 reason=diverged。
+	code, out, _ = runCLI(t, "", "clean", "--scope", "global", "--json")
+	if code != 0 {
+		t.Fatalf("json 模式失败: %d", code)
+	}
+	var res struct {
+		Skipped []struct {
+			File   string `json:"file"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("不是合法 JSON: %v\n%s", err, out)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].Reason != "diverged" {
+		t.Fatalf("skipped 应带 reason=diverged: %+v", res)
+	}
+
+	// --force 才删。
+	if code, _, errOut := runCLI(t, "", "clean", "--scope", "global", "--force"); code != 0 {
+		t.Fatalf("--force 失败: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(diverged); !os.IsNotExist(err) {
+		t.Fatalf("--force 应删掉内容不同的残留: %v", err)
+	}
+}
+
 // doctor 对孤儿 trash 要报成阻断级并说清「可能是唯一一份内容」。
 func TestDoctorReportsOrphanTrash(t *testing.T) {
 	home, _ := setupRepo(t)
@@ -379,15 +448,31 @@ func TestDoctorReportsOrphanTrash(t *testing.T) {
 	} else if !strings.Contains(out, "orphan_trash") || !strings.Contains(out, "唯一的一份内容") {
 		t.Fatalf("应报 orphan_trash 并说明可能是唯一副本: %s", out)
 	}
-	// 有目标的 trash 仍是 unfinished_rename（阻断），不是 orphan_trash。
-	if err := os.WriteFile(filepath.Join(gdir, "ok.md"), []byte("---\ntitle: ok\nwhen: w\n---\n\nx\n"), 0o600); err != nil {
+	// 有目标、内容相同的 trash 仍是 unfinished_rename（阻断，需要人清）；不是 orphan_trash。
+	okBody := "---\ntitle: ok\nwhen: w\n---\n\nx\n"
+	if err := os.WriteFile(filepath.Join(gdir, "ok.md"), []byte(okBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-ok.md"), []byte("旧\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-ok.md"), []byte(okBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, out, _ := runCLI(t, "", "doctor", "--scope", "global", "--json"); !strings.Contains(out, "unfinished_rename") {
-		t.Fatalf("有目标的 trash 应报 unfinished_rename: %s", out)
+		t.Fatalf("有目标且内容相同的 trash 应报 unfinished_rename: %s", out)
+	}
+	// 目标还在、内容不同的 trash 是提示级 diverged_trash：可能是未合并的旧版本。
+	if err := os.WriteFile(filepath.Join(gdir, "diff.md"), []byte(okBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gdir, ".stele-trash-diff.md"), []byte("---\ntitle: diff\nwhen: w\n---\n\n旧版本内容不同\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global", "--json")
+	if !strings.Contains(out, "diverged_trash") || !strings.Contains(out, "未合并的旧版本") {
+		t.Fatalf("内容不同的 trash 应报 diverged_trash: %s", out)
+	}
+	if code != 1 {
+		// ok.md 那条 unfinished_rename 仍是阻断；这里只确认 diverged 自身是提示级。
+		t.Fatalf("doctor 仍应因 unfinished_rename 阻断: %d %s", code, out)
 	}
 }
 

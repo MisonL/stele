@@ -42,6 +42,7 @@ var advisoryKinds = map[string]bool{
 	// 但这不是「记忆坏了」——报出来让人修权限即可，不该让 doctor 恒红。
 	"unreadable":     true,
 	"dir_unreadable": true,
+	"diverged_trash": true, // 目标还在但残留内容不同：先 diff 再决定，不阻断健康检查
 	// 目录权限过宽（本机其他用户可读）：写操作会把已存在的目录收紧回 0700，
 	// 这里报出来让人知道该 chmod；但数据本身没坏，不该让体检恒红。
 	"dir_perm": true,
@@ -195,6 +196,10 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 					// 改名先移走旧文件、再写新文件；这中间被强杀时，这份 trash 就是
 					// 该记忆唯一的一份内容。删掉就真没了，必须点名让人先救。
 					report(de.Name(), "orphan_trash", "改名中断，且目标记忆已不存在：这可能是它唯一的一份内容；先把它 mv 回原文件名确认，确认不要了再用 stele clean --force 删（默认不删这类）")
+					continue
+				}
+				if store.IsDivergedTrash(sc.Dir, de.Name()) {
+					report(de.Name(), "diverged_trash", "改名中断，残留内容与当前记忆不同（可能是未合并的旧版本）；先 diff 确认，确认不要了再用 stele clean --force 删（默认不删这类）")
 					continue
 				}
 				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")

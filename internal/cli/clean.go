@@ -19,9 +19,10 @@ type cleanRemoved struct {
 
 // cleanSkipped 是一条没删的残留（目标文件已不存在、可能是唯一副本）。
 type cleanSkipped struct {
-	Scope string `json:"scope"`
-	File  string `json:"file"`
-	Size  int64  `json:"size"`
+	Scope  string `json:"scope"`
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	Reason string `json:"reason,omitempty"` // orphan：目标已不存在；diverged：内容与目标不同
 }
 
 // cleanResult 是 stele clean 的 JSON 形态。
@@ -66,8 +67,12 @@ func (c *ctx) runClean(argv []string) int {
 			})
 		}
 		for _, it := range skipped {
+			reason := "orphan"
+			if it.Diverged {
+				reason = "diverged"
+			}
 			res.Skipped = append(res.Skipped, cleanSkipped{
-				Scope: string(sc.Kind), File: it.File, Size: it.Size,
+				Scope: string(sc.Kind), File: it.File, Size: it.Size, Reason: reason,
 			})
 		}
 		if err != nil && firstErr == nil {
@@ -108,7 +113,12 @@ func (c *ctx) runClean(argv []string) int {
 		fmt.Fprintln(c.out, "没有残留文件")
 	}
 	for _, it := range res.Skipped {
-		// 这一条可能是唯一副本：不删，但要明确告诉用户怎么处理。
+		// 这类残留可能是唯一副本：不删，但要明确告诉用户怎么处理。
+		if it.Reason == "diverged" {
+			fmt.Fprintf(c.out, "跳过 %s/%s：目标记忆回来了，但这份残留的内容与它不同（可能是崩溃前未合并的旧版本）；先 diff 确认，确认不要了再加 --force 删\n",
+				it.Scope, displayName(it.File))
+			continue
+		}
 		fmt.Fprintf(c.out, "跳过 %s/%s：目标记忆已不存在，这可能是改名崩溃前唯一的一份内容；先用 mv 移回原文件名确认，确认不要了再加 --force 删\n",
 			it.Scope, displayName(it.File))
 	}

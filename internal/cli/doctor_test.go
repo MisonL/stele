@@ -150,11 +150,12 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-999"), []byte("旧内容"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 有目标的改名残留（正常的两步之间崩溃）→ unfinished_rename。
-	if err := os.WriteFile(filepath.Join(dir, "renamed.md"), []byte("---\ntitle: r\nwhen: w\n---\n\n新\n"), 0o600); err != nil {
+	// 有目标、内容一致的改名残留（崩溃在「写新文件」与「删 trash」之间）→ unfinished_rename。
+	renamedBody := "---\ntitle: r\nwhen: w\n---\n\n新\n"
+	if err := os.WriteFile(filepath.Join(dir, "renamed.md"), []byte(renamedBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-renamed.md"), []byte("旧\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".stele-trash-renamed.md"), []byte(renamedBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

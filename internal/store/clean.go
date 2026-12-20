@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -37,6 +38,9 @@ type Leftover struct {
 	// 改名在「移动旧文件」与「写新文件」之间被强杀/断电时就是这个状态，这份 trash
 	// 可能是该记忆唯一的一份内容。doctor 会点名、clean 默认不删。
 	Orphan bool `json:"orphan,omitempty"`
+	// Diverged 为 true 表示目标文件回来了，但这份 trash 的内容与它不同：崩溃后用户
+	// 可能又写了一条同名记忆，残留里是未合并的旧版本。clean 默认也不删这类。
+	Diverged bool `json:"diverged,omitempty"`
 }
 
 // Leftovers 列出残留的中间态文件（只读、不取锁）。
@@ -68,6 +72,11 @@ func (sc *Scope) Leftovers() ([]Leftover, error) {
 		it := Leftover{File: name, Kind: kind, Size: info.Size()}
 		if kind == "trash" {
 			it.Orphan = trashTargetMissing(sc.Dir, name)
+			if !it.Orphan {
+				// 目标回来了不等于这份残留就是废纸：崩溃后用户可能又 add 了一条
+				// 同名但内容不同的记忆，trash 里那份是旧版本，删了就真没了。
+				it.Diverged = trashDiffersFromTarget(sc.Dir, name)
+			}
 		}
 		out = append(out, it)
 	}
@@ -86,8 +95,31 @@ func trashOriginal(name string) string {
 	return rest
 }
 
+// IsDivergedTrash 判断给定的 trash 残留是否「目标还在、但内容不同」（供 doctor 使用）。
+func IsDivergedTrash(dir, name string) bool {
+	return !trashTargetMissing(dir, name) && trashDiffersFromTarget(dir, name)
+}
+
 // IsOrphanTrash 判断给定的 trash 残留对应的目标记忆是否已不存在（供 doctor 使用）。
 func IsOrphanTrash(dir, name string) bool { return trashTargetMissing(dir, name) }
+
+// trashDiffersFromTarget 判断 trash 残留的内容是否与目标记忆不同。
+// 读不出来时按「不同」处理（保守：宁可跳过等人确认，也不静默删）。
+func trashDiffersFromTarget(dir, name string) bool {
+	orig := trashOriginal(name)
+	if orig == "" {
+		return true
+	}
+	a, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return true
+	}
+	b, err := os.ReadFile(filepath.Join(dir, orig))
+	if err != nil {
+		return true
+	}
+	return !bytes.Equal(a, b)
+}
 
 // trashTargetMissing 判断 trash 残留对应的目标记忆是否已经不存在。
 func trashTargetMissing(dir, name string) bool {
@@ -146,10 +178,10 @@ func (sc *Scope) CleanLeftovers(dryRun, force bool) (removed, skipped []Leftover
 	return removed, skipped, nil
 }
 
-// partitionOrphans 把残留分成「可以删」与「孤儿（可能是唯一副本）」，保持原顺序。
+// partitionOrphans 把残留分成「可以删」与「孤儿/内容有分歧（可能是唯一副本）」，保持原顺序。
 func partitionOrphans(items []Leftover, force bool) (removed, skipped []Leftover) {
 	for _, it := range items {
-		if it.Orphan && !force {
+		if (it.Orphan || it.Diverged) && !force {
 			skipped = append(skipped, it)
 			continue
 		}

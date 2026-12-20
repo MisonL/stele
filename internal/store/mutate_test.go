@@ -493,8 +493,13 @@ func TestCleanLeftoversSkipsOrphans(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("keep.md", "---\ntitle: k\nwhen: w\n---\n\nx\n")
-	write(".stele-trash-keep.md", "旧\n")
+	keepBody := "---\ntitle: k\nwhen: w\n---\n\nx\n"
+	write("keep.md", keepBody)
+	// 内容与目标一致：可安全删（改名崩溃在「写新文件」与「删 trash」之间）。
+	write(".stele-trash-keep.md", keepBody)
+	// 内容与目标不同：可能是未合并的旧版本，默认也跳过。
+	write(".stele-trash-diverged.md", "旧版本\n")
+	write("diverged.md", keepBody)
 	write(".stele-trash-gone.md", "唯一副本\n")
 	write(".stele-tmp-1", "半截\n")
 
@@ -502,11 +507,21 @@ func TestCleanLeftoversSkipsOrphans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clean 失败: %v", err)
 	}
-	if len(skipped) != 1 || skipped[0].File != ".stele-trash-gone.md" || !skipped[0].Orphan {
-		t.Fatalf("孤儿残留应被跳过: %+v", skipped)
+	if len(skipped) != 2 {
+		t.Fatalf("孤儿 + 内容不同的残留都应被跳过: %+v", skipped)
+	}
+	byName := map[string]Leftover{}
+	for _, it := range skipped {
+		byName[it.File] = it
+	}
+	if it := byName[".stele-trash-gone.md"]; !it.Orphan || it.Diverged {
+		t.Fatalf("孤儿应标 Orphan: %+v", it)
+	}
+	if it := byName[".stele-trash-diverged.md"]; !it.Diverged || it.Orphan {
+		t.Fatalf("内容不同的残留应标 Diverged: %+v", it)
 	}
 	if len(removed) != 2 {
-		t.Fatalf("应删两个（有目标的 trash + tmp）: %+v", removed)
+		t.Fatalf("应删两个（内容相同的 trash + tmp）: %+v", removed)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".stele-trash-gone.md")); err != nil {
 		t.Fatalf("孤儿残留不该被删: %v", err)
@@ -516,8 +531,8 @@ func TestCleanLeftoversSkipsOrphans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("force clean 失败: %v", err)
 	}
-	if len(skipped) != 0 || len(removed) != 1 {
-		t.Fatalf("force 应删掉孤儿: removed=%+v skipped=%+v", removed, skipped)
+	if len(skipped) != 0 || len(removed) != 2 {
+		t.Fatalf("force 应删掉两类残留: removed=%+v skipped=%+v", removed, skipped)
 	}
 }
 
