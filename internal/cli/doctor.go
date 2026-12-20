@@ -199,7 +199,7 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 					continue
 				}
 				if store.IsDivergedTrash(sc.Dir, de.Name()) {
-					report(de.Name(), "diverged_trash", "改名中断，残留内容与当前记忆不同（可能是未合并的旧版本）；先 diff 确认，确认不要了再用 stele clean --force 删（默认不删这类）")
+					report(de.Name(), "diverged_trash", "改名中断，残留内容与当前记忆不同（可能是未合并的旧版本），或读不出来（权限/形态异常）；内容不同时先 diff 确认，确认不要了再用 stele clean --force 删（默认不删这类）")
 					continue
 				}
 				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
