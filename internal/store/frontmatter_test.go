@@ -288,3 +288,31 @@ body
 		t.Fatalf("写回后往返不稳定: %q %q", again.Title, again.When)
 	}
 }
+
+// 缩进指示符（|2 / |+2）也是合法块标量头；不认识的键的块标量里出现 `when:` 不能当
+// 真键（以前续行会被逐行解析，把块里的内容读成 when，写回时还把块清空）。
+func TestBlockScalarIndentAndUnknownKey(t *testing.T) {
+	ind := ParseDoc("a.md", "---\ntitle: |2\n  indented title\nwhen: x\n---\nbody\n")
+	if ind.Title != "indented title" {
+		t.Fatalf("title: |2 应折叠成 indented title，实际 %q", ind.Title)
+	}
+	out := RenderDoc(Doc{Title: ind.Title, When: ind.When, Body: ind.Body, fm: ind.fm, HasFrontmatter: true})
+	if strings.Contains(out, "title: |2") || strings.Contains(out, "  indented title") {
+		t.Fatalf("写回后不该留缩进指示符/悬空续行:\n%s", out)
+	}
+	if again := ParseDoc("a.md", out); again.Title != "indented title" || again.When != "x" {
+		t.Fatalf("往返不稳定: %q %q", again.Title, again.When)
+	}
+
+	unk := ParseDoc("b.md", "---\ntitle: t\nwhen: w\nnotes: |\n  when: 每次发布\n  keep me\n---\nbody\n")
+	if unk.When != "w" {
+		t.Fatalf("块标量里的 when: 不该被当成真键，实际 %q", unk.When)
+	}
+	out2 := RenderDoc(Doc{Title: "新", When: unk.When, Body: unk.Body, fm: unk.fm, HasFrontmatter: true})
+	if !strings.Contains(out2, "notes: |") || !strings.Contains(out2, "  when: 每次发布") || !strings.Contains(out2, "  keep me") {
+		t.Fatalf("不认识的块标量应原样保留:\n%s", out2)
+	}
+	if !strings.Contains(out2, "when: w") {
+		t.Fatalf("真 when 应保留:\n%s", out2)
+	}
+}

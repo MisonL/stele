@@ -206,12 +206,13 @@ func parseFrontmatterLines(raw []string) []fmLine {
 			continue
 		}
 		canon := canonicalKey(key)
-		if canon == "" {
-			out = append(out, fmLine{raw: line})
-			continue
-		}
 		val := strings.TrimSpace(value)
 		if !isBlockIndicator(val) {
+			if canon == "" {
+				// 不认识的键：原样保留。
+				out = append(out, fmLine{raw: line})
+				continue
+			}
 			out = append(out, fmLine{raw: line, key: strings.TrimSpace(key), canon: canon, value: unquote(val)})
 			continue
 		}
@@ -244,14 +245,25 @@ func isBlockIndicator(v string) bool {
 	if v == "" || (v[0] != '|' && v[0] != '>') {
 		return false
 	}
+	// 头部允许 chomping（+/-）与缩进指示符（1-9 位数字），两者顺序不限：
+	// `|`、`|-`、`|2`、`|+2`、`|2-` 都是合法的块标量头。
 	rest := v[1:]
-	if rest == "" {
-		return true
+	digits, signs := 0, 0
+	for _, r := range rest {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '+' || r == '-':
+			signs++
+		default:
+			return false
+		}
 	}
-	if (rest[0] == '+' || rest[0] == '-') && len(rest) == 1 {
-		return true
+	if signs > 1 {
+		return false
 	}
-	return false
+	_ = digits
+	return true
 }
 
 // blockValue 把块标量的续行折叠成字符串：`>` 折成空格，`|` 保留换行；
