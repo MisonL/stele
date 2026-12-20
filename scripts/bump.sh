@@ -4,7 +4,7 @@
 #   scripts/bump.sh PATCH          # 0.4.0 -> 0.4.1
 #   scripts/bump.sh MINOR          # 0.4.0 -> 0.5.0
 #   scripts/bump.sh MAJOR          # 0.4.0 -> 1.0.0
-#   scripts/bump.sh --set 0.5.0    # 显式指定（预发布等特殊场景）
+#   scripts/bump.sh --set 0.5.0    # 显式指定（只能三段式数字；暂不支持预发布/构建元数据）
 #   scripts/bump.sh PATCH --tag    # 同时提交并打 annotated tag
 #   scripts/bump.sh --tag-current  # 不切版本，只把已切版待发布的当前版本打成 tag
 #
@@ -70,7 +70,8 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 semver_check() {
-  printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "版本号 $1 不是三段式 SemVer"
+  printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+    || die "版本号 $1 不是三段式数字（预发布/构建元数据暂不支持，见 ADR 0006）"
 }
 
 semver_gt() {
