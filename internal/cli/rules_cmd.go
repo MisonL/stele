@@ -99,6 +99,10 @@ func (c *ctx) reportRules(res rules.Result, err error, p *parsed) int {
 	if err != nil {
 		return c.fail("%v", err)
 	}
+	// 提示一律走 stderr：--json 的 stdout 必须是纯 JSON（脚本会解析它）。
+	if res.Warning != "" {
+		fmt.Fprintf(c.errw, "注意: %s\n", res.Warning)
+	}
 	if p.boolean("json") {
 		return c.writeJSON(res)
 	}

@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- 「备份在且主档未被手工改过」时不一定逐字节还原：插入与移除对分隔空行的处理并不
+  严格互逆（移除在「两侧都有内容」时会多留一个空行），而 `restoreFromBackup` 只折叠
+  连续空行，于是第一个二级标题紧跟在正文/列表/代码块后、或文件没有尾随换行的主档
+  会静默降级成「内容等价移除」，永久多出一个空行。现在比较时忽略所有空白行差异，
+  这些形态都能按备份逐字节还原。
+- `stele rules install|uninstall --dry-run --json` 与真跑同形：没有 `dry_run` 字段，
+  `action`/`changed` 也按「已经改了」报，脚本只能靠中文 `message` 里有没有
+  `[dry-run]` 判断。现在 `Result` 带 `dry_run`（与 skill/clean/sync 一致）。
+- 规则段可能落在 dsh 只读的 65536 字节预算之外，安装却没有任何提示，`install.sh`
+  还无条件宣称「位置在文件前部」。现在 `rules install` 在偏移超出预算时给出
+  `Warning`（stderr，`--json` 里是 `warning` 字段），`install.sh` 按 `rules status --json`
+  的实际偏移说真话；`verify.sh` 补了「大前言」形态的断言。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →

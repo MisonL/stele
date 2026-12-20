@@ -190,8 +190,18 @@ say "完成。验证："
 say "  stele ls; stele doctor"
 say "  stele rules status              # 规则段位置与状态"
 say "  omp render-system | grep -A2 '<repo-rules>'   # omp 侧注入确认"
-say "规则段体积小（约 0.8KB），远小于 dsh 的 65536 字节预算，位置在文件前部。"
+# dsh/dsh-tui 只读主档前 65536 字节：规则段是否可见取决于插入位置，不能无条件
+# 宣称「在前部」。用 rules status --json 的 offset 判断（dry-run 时没有真跑，
+# 也就没有可判断的偏移）。
 if [ "$DRY" -eq 0 ]; then
   say ""
   "$BIN_DIR/stele" rules status --agents-file "$RULES" | sed 's/^/  /'
+  OFFSET=$("$BIN_DIR/stele" rules status --agents-file "$RULES" --json 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("offset", -1))' 2>/dev/null || echo -1)
+  if [ "$OFFSET" -ge 0 ] && [ "$OFFSET" -lt 65536 ]; then
+    say "规则段在偏移 $OFFSET 字节，在 dsh 只读的前 65536 字节预算内。"
+  elif [ "$OFFSET" -ge 65536 ]; then
+    say "注意：规则段在偏移 $OFFSET 字节，超出 dsh/dsh-tui 只读的前 65536 字节预算——"
+    say "      dsh 侧看不到它。把主档第一个二级标题前移，或换一份更短的主档。"
+  fi
 fi

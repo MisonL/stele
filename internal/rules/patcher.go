@@ -141,7 +141,13 @@ type Result struct {
 	Offset  int    `json:"offset"`
 	// CreatedDir 是这次新建的主档目录（之前不存在时创建）。
 	CreatedDir string `json:"created_dir,omitempty"`
-	Message    string `json:"message"`
+	// DryRun 与其它命令的 `dry_run` 一致：dry-run 时 changed/action 描述的是
+	// 「真跑会发生什么」，脚本必须先看这个字段再决定要不要落盘。
+	DryRun bool `json:"dry_run"`
+	// Warning 是可选的提示（例如规则段落在 dsh 只读预算之外）；CLI 送到 stderr，
+	// JSON 模式下不进 stdout。
+	Warning string `json:"warning,omitempty"`
+	Message string `json:"message"`
 }
 
 // Patch 计算主档的新内容。remove=true 表示移除规则段。
@@ -299,7 +305,7 @@ func splitOnce(s, sep string) (before, after string) {
 // stele 会覆盖它——安装/卸载是少见的低频操作，且失败可用 .bak-stele 恢复；
 // 真正的并发编辑场景请先手工确认主档没有被别的会话打开。
 func Apply(path, block string, remove, dryRun bool) (Result, error) {
-	res := Result{Path: path}
+	res := Result{Path: path, DryRun: dryRun}
 
 	// 主档可能是软链（有些 harness 把 AGENTS.md 链到同一份共享文件）。
 	// 临时文件 + rename 会把软链本身替换成普通文件，所以先解析真实目标。
@@ -438,6 +444,14 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 
 	if err := writePreserving(target, []byte(newText), fileMode(target)); err != nil {
 		return res, fmt.Errorf("写主档失败: %w", err)
+	}
+	// dsh / dsh-tui 只读主档前 65536 字节（docs/HARNESS.md）：规则段落在预算之外
+	// 时它根本看不见，而安装仍然成功——必须明确说出来。
+	const harnessBudget = 65536
+	if !remove && res.Offset >= harnessBudget {
+		res.Warning = fmt.Sprintf(
+			"规则段在偏移 %d 字节，超出 dsh 只读的前 %d 字节预算：dsh/dsh-tui 看不到它；建议把主档第一个二级标题前移，或换一份更短的主档",
+			res.Offset, harnessBudget)
 	}
 	if remove {
 		if !restoredFromBackup {
@@ -589,26 +603,41 @@ func restoreFromBackup(backupPath, currentRemoved string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if normalizeBlankLines(string(raw)) != normalizeBlankLines(currentRemoved) {
+	// 比较时忽略所有空白行差异：insert 与 remove 的「两侧都有内容」分支对分隔空行
+	// 并不严格互逆（移除会多留一个空行，fuzz 的 contentShape 口径同样只保证内容
+	// 等价），按连续空行折叠仍会被这个单空行漂移挡住，导致「备份在且内容没被改过」
+	// 时放弃逐字节还原。这里只比较非空行内容。
+	if !sameIgnoringBlankLines(string(raw), currentRemoved) {
 		return "", false
 	}
 	return string(raw), true
 }
 
-// normalizeBlankLines 折叠连续空行并去掉首尾空行，只用于比较，不用于写盘。
-func normalizeBlankLines(s string) string {
-	lines := strings.Split(s, "\n")
-	out := make([]string, 0, len(lines))
-	prevBlank := false
-	for _, line := range lines {
-		blank := strings.TrimSpace(line) == ""
-		if blank && prevBlank {
+// sameIgnoringBlankLines 比较两段文本的非空行内容是否一致（空白行一律忽略）。
+func sameIgnoringBlankLines(a, b string) bool {
+	fa, fb := nonBlankLines(a), nonBlankLines(b)
+	if len(fa) != len(fb) {
+		return false
+	}
+	for i := range fa {
+		if fa[i] != fb[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// nonBlankLines 返回去掉空白行后的行（统一 CRLF 为 LF，仅用于比较）。
+func nonBlankLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		prevBlank = blank
 		out = append(out, line)
 	}
-	return strings.Trim(strings.Join(out, "\n"), "\n")
+	return out
 }
 
 func fileMode(path string) os.FileMode {

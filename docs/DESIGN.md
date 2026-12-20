@@ -85,7 +85,7 @@ stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正
 stele rm   <id> [--scope project] --etag E
 stele find <关键词...> [--scope all] [--limit 8]
 stele doctor [--scope all]
-stele rules install|uninstall [--dry-run]|status [--agents-file P]   # 写操作要求 P 是绝对路径
+stele rules install|uninstall [--dry-run] [--json] | status [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
 stele skill install|uninstall [--dry-run] [--json]
 stele skill status [--json]
 stele version
