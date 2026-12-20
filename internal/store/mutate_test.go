@@ -448,8 +448,8 @@ func TestCleanLeftoversReturnsRemovedOnFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".stele-tmp-good"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := sc.CleanLeftovers(false)
-	if err != nil || len(removed) != 1 {
+	removed, skipped, err := sc.CleanLeftovers(false, true)
+	if err != nil || len(removed) != 1 || len(skipped) != 0 {
 		t.Fatalf("一次删除应成功: %v %v", removed, err)
 	}
 	// 只读目录里删不掉：错误是结构化的 *CleanFileError（带文件名，供 CLI 转义），
@@ -461,7 +461,7 @@ func TestCleanLeftoversReturnsRemovedOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(dir, 0o700) }()
-	removed, err = sc.CleanLeftovers(false)
+	removed, _, err = sc.CleanLeftovers(false, true)
 	if err == nil {
 		t.Fatal("只读目录里删除应失败")
 	}
@@ -480,5 +480,61 @@ func TestCleanLeftoversReturnsRemovedOnFailure(t *testing.T) {
 	}
 	if ce.File != ".stele-tmp-locked" {
 		t.Fatalf("错误里要带文件名: %+v", ce)
+	}
+}
+
+// 孤儿 trash（目标已不存在）默认跳过，force 才删；普通 tmp 与有目标的 trash 正常删。
+func TestCleanLeftoversSkipsOrphans(t *testing.T) {
+	dir := t.TempDir()
+	sc := &Scope{Dir: dir}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("keep.md", "---\ntitle: k\nwhen: w\n---\n\nx\n")
+	write(".stele-trash-keep.md", "旧\n")
+	write(".stele-trash-gone.md", "唯一副本\n")
+	write(".stele-tmp-1", "半截\n")
+
+	removed, skipped, err := sc.CleanLeftovers(false, false)
+	if err != nil {
+		t.Fatalf("clean 失败: %v", err)
+	}
+	if len(skipped) != 1 || skipped[0].File != ".stele-trash-gone.md" || !skipped[0].Orphan {
+		t.Fatalf("孤儿残留应被跳过: %+v", skipped)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("应删两个（有目标的 trash + tmp）: %+v", removed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".stele-trash-gone.md")); err != nil {
+		t.Fatalf("孤儿残留不该被删: %v", err)
+	}
+	// --force 时删掉。
+	removed, skipped, err = sc.CleanLeftovers(false, true)
+	if err != nil {
+		t.Fatalf("force clean 失败: %v", err)
+	}
+	if len(skipped) != 0 || len(removed) != 1 {
+		t.Fatalf("force 应删掉孤儿: removed=%+v skipped=%+v", removed, skipped)
+	}
+}
+
+// trashOriginal 的认名规则：pickTrashName 只会产生 .stele-trash-<file> 与 .<n> 两种；
+// 这里把边界形态表驱动钉住（含代码不可达的 x.1.2 / 空 rest）。
+func TestTrashOriginalNaming(t *testing.T) {
+	cases := map[string]string{
+		".stele-trash-important.md":   "important.md",
+		".stele-trash-important.md.3": "important.md",
+		".stele-trash-a.b":            "a.b",
+		".stele-trash-x.1.2":          "x.1",
+		".stele-trash-":               "",
+		".stele-tmp-x":                ".stele-tmp-x", // 非 trash 前缀原样返回；调用方按 kind 过滤，不会走到这里
+	}
+	for in, want := range cases {
+		if got := trashOriginal(in); got != want {
+			t.Errorf("trashOriginal(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
