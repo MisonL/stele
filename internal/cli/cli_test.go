@@ -993,3 +993,85 @@ func TestCatAmbiguityHintEscapesControlChars(t *testing.T) {
 		t.Fatalf("应把控制字符转成可见形式:\\n%q", errOut)
 	}
 }
+
+// unescapeID 把列表里显示的 \xNN 还原回原字符（跨平台，不依赖文件系统）。
+func TestUnescapeID(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"正常名字", "正常名字"},
+		{"带\x1b[31m红", "带\x1b[31m红"},
+		{`z\x1b[31m`, "z\x1b[31m"},
+		{`z\x1B[31m`, "z\x1b[31m"},
+		{`a\x80b`, "a\u0080b"},
+		{`a\xZZb`, `a\xZZb`},
+		{`结尾\x1`, `结尾\x1`},
+		{`a\\b`, `a\\b`},
+		// 含 \xNN 就按转义还原（含反斜杠的 id 本来就会被拒，不存在歧义）
+		{`a\\x1b`, "a\\\x1b"},
+	}
+	for _, tc := range cases {
+		if got := unescapeID(tc.in); got != tc.want {
+			t.Errorf("unescapeID(%q) = %q，want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// ls 的文本输出里带控制字符的 ID 是 \xNN 转义形式——这个形式要能直接粘回 cat/rm。
+func TestEscapedIDFromLsCanBeUsedAsID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawName := "带\x1b[31m文件.md"
+	body := "---\ntitle: 怪名字\nwhen: 触发\n---\n\n正文\n"
+	if err := os.WriteFile(filepath.Join(gdir, rawName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// ls 文本输出打印的 id 是转义形式（JSON 的字符串天然转义，不在此列）。
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("ls 应成功: %d %s", code, errOut)
+	}
+	escapedID := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		escapedID = strings.Fields(line)[0]
+		break
+	}
+	if escapedID == "" {
+		t.Fatalf("ls 输出里应有一行记忆:\n%s", out)
+	}
+	if strings.Contains(escapedID, "\x1b") || !strings.Contains(escapedID, `\x1b`) {
+		t.Fatalf("ls 的 id 应是转义形式，实际 %q", escapedID)
+	}
+	// 这个转义形式直接当 id 用：cat 读得到。
+	code, out, errOut = runCLI(t, "", "cat", escapedID, "--scope", "global")
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 cat 到: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "怪名字") {
+		t.Fatalf("cat 应读出正文标题:\n%s", out)
+	}
+	// rm 同样认（先取 etag）。
+	etag := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
+	if etag == "" {
+		t.Fatalf("应能从 cat 输出里拿到 etag:\n%s", out)
+	}
+	code, _, errOut = runCLI(t, "", "rm", escapedID, "--scope", "global", "--etag", etag)
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 rm: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(gdir, rawName)); !os.IsNotExist(err) {
+		t.Fatalf("rm 后文件应被删掉: %v", err)
+	}
+}
