@@ -838,10 +838,12 @@ func TestSyncTreatsFileNamesLiterally(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gdir, "*.md"), []byte("---\ntitle: star\nwhen: w\n---\n\nbody\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 名字带 git magic 前缀的记忆。
-	magic := ":(icase)x.md"
-	if err := os.WriteFile(filepath.Join(gdir, magic), []byte("---\ntitle: m\nwhen: w\n---\n\nb\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// 名字带 git magic 前缀 / glob 元字符的记忆。
+	odd := []string{":(icase)x.md", "a?b.md", "a[1].md"}
+	for _, name := range odd {
+		if err := os.WriteFile(filepath.Join(gdir, name), []byte("---\ntitle: m\nwhen: w\n---\n\nb\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
 		t.Fatalf("含 glob/magic 文件名的目录 sync 应成功: %d\n%s", code, errOut)
@@ -857,9 +859,37 @@ func TestSyncTreatsFileNamesLiterally(t *testing.T) {
 	if strings.Contains(files, "sub/nested.md") {
 		t.Fatalf("子目录里未扫描的文件被带进了提交:\n%s", files)
 	}
-	for _, want := range []string{"*.md", magic} {
+	for _, want := range append([]string{"*.md"}, odd...) {
 		if !strings.Contains(files, want) {
 			t.Fatalf("提交里应有 %q（按字面）:\n%s", want, files)
 		}
+	}
+}
+
+// GIT_CONFIG_GLOBAL / GIT_CONFIG_SYSTEM 指向别处的配置时，不能被拿来设 core.hooksPath
+// 让 sync 的 commit 执行外部钩子（与 GIT_CONFIG_COUNT/PARAMETERS 同一类注入）。
+func TestSyncIgnoresRedirectedGitConfig(t *testing.T) {
+	gitEnv(t)
+	_, _ = setup(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "甲", "--when", "触发", "正文"); code != 0 {
+		t.Fatalf("写记忆失败: %s", errOut)
+	}
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hookDir := t.TempDir()
+	hook := filepath.Join(hookDir, "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[core]\n\thooksPath = "+hookDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_CONFIG_SYSTEM", cfg)
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("sync 失败: %s", errOut)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("GIT_CONFIG_GLOBAL 被用来执行外部钩子了（应被剔除）")
 	}
 }

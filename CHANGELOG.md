@@ -5,9 +5,13 @@
 ### Fixed
 
 - `stele sync` 把记忆文件名原样当 git pathspec：名为 `*.md` 的记忆会让 `git add -- '*.md'`
-  递归匹配整棵树的 `.md`（包括子目录里从未被密钥扫描的文件，直接绕过「只提交扫描清单」
-  的承诺），名为 `:(icase)…`、`a?b.md`、`a[1].md` 的记忆会让 sync 直接失败。git 子进程
-  现在带 `GIT_LITERAL_PATHSPECS=1`，清单按字面传给 git。
+  跨目录递归匹配（`*` 能匹配 `/`），把子目录里从未被密钥扫描的文件带进提交，直接绕过
+  「只提交扫描清单」的承诺；`:(icase)…` / `:/` 这类 magic 前缀会让 sync 直接失败，
+  `a?b.md`、`a[1].md` 会按 glob 展开出别的顶层名字。git 子进程现在带
+  `GIT_LITERAL_PATHSPECS=1`，清单按字面传给 git（用户的同名变量先剔掉）。
+- `stele sync` 的 git 子进程补剔 `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM`：它们能把
+  `core.hooksPath` 指到外部目录，让 sync 的 commit 执行别人的钩子（与已剔除的
+  `GIT_CONFIG_COUNT` / `GIT_CONFIG_PARAMETERS` 是同一类注入）。
 - 并发 `stele sync` 会互撞：两个进程同时首次同步时，后一个 `git init` 报
   `cannot copy .../templates/description: File exists`（exit 1）；与写入并发时扫描清单
   也可能过期。真跑现在在 global 目录锁内完成「扫描 → init → .gitignore → 提交 →
