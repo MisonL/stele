@@ -14,7 +14,64 @@ import (
 
 const maxCatFiles = 5
 
-// fileNameOf 把用户输入的 ID 归一成文件名：没带 .md 后缀就补上。
+// idCandidates 返回一个 id 可能指向的文件名的有序候选。
+//
+// 顺序：字面原样 → 字面补 .md → 还原 `\xNN` 转义 → 补 .md → 去首尾空格（复制粘贴
+// 常见）→ 其 .md。第一项能命中就用它，所以「字面文件名」永远优先：既有物理文件
+// `a\x41.md`、又有把 `\x41` 当转义写法的人，前者不会被后者顶掉。
+func idCandidates(raw string) []string {
+	var bases []string
+	addBase := func(s string) {
+		if s == "" {
+			return
+		}
+		for _, b := range bases {
+			if b == s {
+				return
+			}
+		}
+		bases = append(bases, s)
+	}
+	addBase(raw)
+	addBase(unescapeID(raw))
+	addBase(strings.TrimSpace(raw))
+	addBase(unescapeID(strings.TrimSpace(raw)))
+
+	var out []string
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		push := func(x string) {
+			// 只收 store 认作合法记忆文件名的候选：裸名（没有 .md）会直接被
+			// ValidateReadName 拒，不该混进候选里让读路径报「非法文件名」。
+			if store.ValidateReadName(x) != nil {
+				return
+			}
+			for _, y := range out {
+				if y == x {
+					return
+				}
+			}
+			out = append(out, x)
+		}
+		push(s)
+		push(s + ".md")
+	}
+	for _, b := range bases {
+		add(b)
+	}
+	return out
+}
+
+// primaryName 返回 id 归一化后的主文件名（去首尾空格、还原 \xNN、补 .md）。
+// 只用于「id 是否合法」的校验与错误提示；真正查找按 idCandidates 的顺序逐个试，
+// 所以字面存在的怪文件名仍然是可达的。
+func primaryName(raw string) string {
+	return fileNameOf(unescapeID(strings.TrimSpace(raw)))
+}
+
+// fileNameOf 把用户输入的 ID 归一成文件名：去首尾空格，没带 .md 后缀就补上。
 func fileNameOf(id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -28,11 +85,11 @@ func fileNameOf(id string) string {
 
 // unescapeID 把列表里显示的 \xNN 转义还原回原字符。
 //
-// ls/find/cat 打印带控制字符的文件名时会转成 \xNN（防终端注入），但那个形式不是
-// 合法 id——用户照着列表粘进 cat 就会被「文件名不能包含路径分隔符（反斜杠）」拒掉。
-// 这里把它还原，让转义形式可以直接当 id 用。
+// ls/find/cat 打印带控制字符的文件名时会转成 \xNN（防终端注入），用户照着列表粘进
+// cat/edit/rm 的就是这个转义形式。这里把它还原回原字符；具体用哪个候选由
+// idCandidates 决定（字面存在的文件优先，所以还原不会顶掉真叫 `a\x41.md` 的文件）。
 //
-// 只认 \x 后跟两位十六进制；不认识的 \ 原样留着（含反斜杠的 id 本来就会被拒）。
+// 只认 \x 后跟两位十六进制；不认识的 \ 原样留着。
 func unescapeID(s string) string {
 	if !strings.Contains(s, `\x`) && !strings.Contains(s, `\X`) {
 		return s
@@ -82,7 +139,7 @@ func (c *ctx) runCat(argv []string) int {
 	for _, arg := range p.pos {
 		wantScope, file := parseRef(arg)
 		// ID 不合法是用法错误（2）：拼路径的输入、空串都不该报「记忆不存在」（1）。
-		if err := store.ValidateReadName(fileNameOf(file)); err != nil {
+		if err := store.ValidateReadName(primaryName(file)); err != nil {
 			return c.usage("ID 不合法: %v", err)
 		}
 		// --scope 与 id 前缀矛盾时是用法错误，不是「作用域不可用」的运行时失败。
@@ -156,19 +213,29 @@ type found struct {
 
 // collectHits 收集某个文件名在所有给定作用域里的命中。不做「取第一个」——
 // 跨作用域同名并存时必须让调用方看见，而不是替它选一条。
-func collectHits(scopes []*store.Scope, name string) ([]found, error) {
-	out, err := collectExact(scopes, name)
-	if err != nil {
-		return nil, err
-	}
-	if len(out) > 0 {
-		return out, nil
+func collectHits(scopes []*store.Scope, raw string) ([]found, error) {
+	for _, name := range idCandidates(raw) {
+		out, err := collectExact(scopes, name)
+		if err != nil {
+			return nil, err
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
 	}
 	// add 会把标题里的空格转成下划线落盘，而用户手里拿到的常常是标题原文。
-	// 精确名找不到时再按标题形式试一次，避免「ls 看着有、cat 说没有」。
-	base := strings.TrimSuffix(name, ".md")
-	if slug := guard.Slug(base); slug != "" && slug != base {
-		return collectExact(scopes, slug+".md")
+	// 候选名都找不到时再按标题形式试一次，避免「ls 看着有、cat 说没有」。
+	for _, name := range idCandidates(raw) {
+		base := strings.TrimSuffix(name, filepath.Ext(name))
+		if slug := guard.Slug(base); slug != "" && slug != base {
+			out, err := collectExact(scopes, slug+".md")
+			if err != nil {
+				return nil, err
+			}
+			if len(out) > 0 {
+				return out, nil
+			}
+		}
 	}
 	return nil, nil
 }

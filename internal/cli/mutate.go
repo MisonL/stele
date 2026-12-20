@@ -269,7 +269,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 	wantScope, file := parseRef(raw)
 
 	// id 不合法（空、含路径分隔符、保留名、非 .md）是用法错误，不是「记忆不存在」。
-	if err := store.ValidateReadName(fileNameOf(file)); err != nil {
+	if err := store.ValidateReadName(primaryName(file)); err != nil {
 		return nil, "", "", c.usage("ID 不合法: %v", err)
 	}
 	// --scope all 在写路径上没有意义：写必须落到一个具体作用域。
@@ -293,15 +293,22 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		return nil
 	}
 
-	// 显式作用域也要解析文件名：add 会把标题空格转成下划线落盘，
-	// 用户拿标题原文来改是同一种常见输入。
-	resolveIn := func(sc *store.Scope, name string) string {
-		if _, err := sc.Read(name); err == nil {
-			return name
+	// 显式作用域也要解析文件名：ls 打印的 id 可能带首尾空格/转义形式，用户拿标题
+	// 原文来改也是常见输入——按候选顺序试，第一个命中的就是目标文件。
+	resolveIn := func(sc *store.Scope, raw string) string {
+		for _, name := range idCandidates(raw) {
+			if _, err := sc.Read(name); err == nil {
+				return name
+			}
 		}
-		if slug := guard.Slug(idOf(name)) + ".md"; slug != name {
-			if _, err := sc.Read(slug); err == nil {
-				return slug
+		for _, name := range idCandidates(raw) {
+			base := strings.TrimSuffix(name, filepath.Ext(name))
+			if slug := guard.Slug(base); slug != "" && slug != base {
+				if cand := slug + ".md"; cand != name {
+					if _, err := sc.Read(cand); err == nil {
+						return cand
+					}
+				}
 			}
 		}
 		return ""
@@ -314,7 +321,10 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		}
 		got := resolveIn(sc, file)
 		if got == "" {
-			got = file
+			// 没找到也要用归一化后的名字继续走 store 的校验/报错：直接用原始 id
+			// （例如 `nope` 没有 .md）会变成「非法文件名: 必须以 .md 结尾」，把
+			// 「这条记忆不存在」的提示盖掉。
+			got = primaryName(file)
 		}
 		return sc, got, idOf(got), 0
 	}
@@ -325,7 +335,7 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		}
 		got := resolveIn(sc, file)
 		if got == "" {
-			got = file
+			got = primaryName(file)
 		}
 		return sc, got, idOf(got), 0
 	}
@@ -384,16 +394,16 @@ func (c *ctx) etagOwners(exclude *store.Scope, id, etag string) []etagOwner {
 		return nil
 	}
 	var out []etagOwner
-	for _, sc := range c.allScopes() {
-		if sc.Kind == exclude.Kind {
+	for _, sp := range c.allScopes() {
+		if sp.Kind == exclude.Kind {
 			continue
 		}
-		entry, err := sc.Read(fileNameOf(id))
+		entry, err := readAny(sp, id)
 		if err != nil {
 			continue
 		}
 		if entry.ETag == etag {
-			out = append(out, etagOwner{scope: sc, etag: entry.ETag})
+			out = append(out, etagOwner{scope: sp, etag: entry.ETag})
 		}
 	}
 	return out
@@ -478,4 +488,19 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	default:
 		return c.fail("%v", err)
 	}
+}
+
+// readAny 按 idCandidates 的顺序找一个作用域里能读到的条目（etag 归属诊断用）。
+func readAny(sc *store.Scope, raw string) (*store.Entry, error) {
+	var firstErr error
+	for _, name := range idCandidates(raw) {
+		entry, err := sc.Read(name)
+		if err == nil {
+			return entry, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, firstErr
 }
