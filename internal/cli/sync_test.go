@@ -140,7 +140,7 @@ func TestSyncPushRetriesUnpushedCommits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("重试 push 失败: %s", errOut)
 	}
-	if !strings.Contains(out, "未推送") || !strings.Contains(out, "已推送到 origin") {
+	if !strings.Contains(out, "未推送") || !strings.Contains(out, "已把本地已有的提交推送到 origin") {
 		t.Fatalf("应说明补推了未推送提交:\n%s", out)
 	}
 	// 远端应拿到两次提交，且本地不再领先。

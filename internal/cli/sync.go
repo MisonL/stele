@@ -222,15 +222,18 @@ func (c *ctx) runSync(argv []string) int {
 			c.syncNote(p, "没有变更，无需同步。\n")
 			return c.finishSync(res, p)
 		}
-		ahead := unpushedCount(dir)
+		ahead, hasUpstream := unpushedCount(dir)
 		if ahead == 0 {
 			c.syncNote(p, "没有变更，远端已是最新。\n")
 			return c.finishSync(res, p)
 		}
-		if ahead > 0 {
-			c.syncNote(p, "没有新变更，但本地有 %d 个未推送提交，继续推送。\n", ahead)
-		} else {
+		switch {
+		case !hasUpstream:
 			c.syncNote(p, "没有新变更，但还没有上游分支，继续推送。\n")
+		case ahead > 0:
+			c.syncNote(p, "没有新变更，但本地有 %d 个未推送提交，继续推送。\n", ahead)
+		default:
+			c.syncNote(p, "没有新变更；读不出上游状态（rev-list 失败），仍继续尝试推送。\n")
 		}
 		releaseLock()
 		if code := c.pushOrigin(p, dir); code != 0 {
@@ -238,8 +241,8 @@ func (c *ctx) runSync(argv []string) int {
 		}
 		res.Pushed = true
 		if !p.boolean("json") {
-			fmt.Fprintf(c.out, "已同步 %d 个文件到 %s\n", res.Files, dir)
-			fmt.Fprintln(c.out, "已推送到 origin。")
+			// 这条路径没有新提交（committed=false），别复用主路径的「已同步」文案。
+			fmt.Fprintf(c.out, "已把本地已有的提交推送到 origin（%s 下 %d 个受管文件）\n", dir, res.Files)
 		}
 		return c.finishSync(res, p)
 	}
@@ -294,17 +297,21 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 	fmt.Fprintf(c.out, format, args...)
 }
 
-// unpushedCount 返回本地领先上游的提交数；没有上游（首次推送）返回 -1。
-func unpushedCount(dir string) int {
+// unpushedCount 返回本地领先上游的提交数与「是否有上游」。
+// 没有上游（首次推送）时返回 (-1, false)；有上游但读不出计数时返回 (-1, true)。
+func unpushedCount(dir string) (int, bool) {
+	if _, err := git(dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err != nil {
+		return -1, false
+	}
 	out, err := git(dir, "rev-list", "--count", "@{upstream}..HEAD")
 	if err != nil {
-		return -1
+		return -1, true
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(out))
 	if err != nil {
-		return -1
+		return -1, true
 	}
-	return n
+	return n, true
 }
 
 // pushOrigin 推送当前分支到 origin（显式 --push 才调用，永不 force）。
