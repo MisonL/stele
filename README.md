@@ -98,7 +98,7 @@ stele ls
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
 | `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
 | `stele skill install\|uninstall [--dry-run] [--json]`、`stele skill status [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
-| `stele rules install\|uninstall [--dry-run] [--agents-file P] [--json]`、`stele rules status [--agents-file P] [--json]` | 管理主档里的规则段；`--agents-file` 三个子命令都收，写操作要求绝对路径，主档目录不存在会先建好。`--json` 字段：`action`/`changed`/`dry_run`/`offset`/`backup`/`created_dir`/`warning`；`--dry-run` 只属于 `install|uninstall` |
+| `stele rules install\|uninstall [--dry-run] [--agents-file P] [--json]`、`stele rules status [--agents-file P] [--json]` | 管理主档里的规则段；`--agents-file` 三个子命令都收，写操作要求绝对路径，主档目录不存在会先建好。`--json` 字段：`path`/`action`/`changed`/`dry_run`/`offset`/`backup`/`created_dir`/`warning`/`message`；`--dry-run` 只属于 `install|uninstall` |
 
 `cat` 的正文原样输出（那是 Markdown 本身，转义会破坏格式）：控制字符只在标题、`when`、
 文件名、列表与错误提示里转成 `\xNN`。
