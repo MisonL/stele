@@ -1083,3 +1083,161 @@ func TestApplyRejectsSymlinkBackup(t *testing.T) {
 		t.Fatalf("软链备份应被拒，实际: %v", err)
 	}
 }
+
+// 「备份在 + 没被手工改过」时各主档形态都要逐字节还原：插入/移除的分隔空行并不严格
+// 互逆（移除会多留一个空行），以前按连续空行折叠比较仍会被这个单空行漂移挡住，
+// 于是这类主档静默降级成「内容等价移除」。现在比较忽略所有空白行差异。
+func TestUninstallRestoresBytesForTrickyShapes(t *testing.T) {
+	shapes := map[string]string{
+		"h2_after_text":  "# 全局约定\n正文\n## 第一节\n内容\n",
+		"h2_after_list":  "# 全局约定\n- a\n## 第一节\n内容\n",
+		"h2_in_fence":    "# 全局约定\n```markdown\n## 假标题\n```\n内容\n",
+		"no_trailing_nl": "# 全局约定\n正文\n## 第一节\n内容",
+		"leading_blank":  "\n## 标题\n\n内容\n",
+		"only_para":      "只有一段话\n",
+		"empty_file":     "",
+	}
+	for name, src := range shapes {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "AGENTS.md")
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Apply(path, DefaultBlock(), false, false)
+		if err != nil {
+			t.Fatalf("%s install: %v", name, err)
+		}
+		if !strings.Contains(res.Message, "已更新主档") {
+			t.Fatalf("%s install 文案异常: %q", name, res.Message)
+		}
+		if res, err = Apply(path, DefaultBlock(), true, false); err != nil {
+			t.Fatalf("%s uninstall: %v", name, err)
+		}
+		if !strings.Contains(res.Message, "逐字节还原") {
+			t.Fatalf("%s 应走备份逐字节还原，实际 %q", name, res.Message)
+		}
+		got, _ := os.ReadFile(path)
+		if string(got) != src {
+			t.Fatalf("%s 未逐字节还原\nsrc=%q\ngot=%q", name, src, got)
+		}
+	}
+}
+
+// 规则段落在 dsh 只读预算（65536 字节）之外时要给出警告字段。
+func TestApplyWarnsWhenOffsetBeyondHarnessBudget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	big := strings.Repeat("前言内容\n", 20000) + "# 标题\n\n内容\n"
+	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Apply(path, DefaultBlock(), false, false)
+	if err != nil {
+		t.Fatalf("install 失败: %v", err)
+	}
+	if res.Offset < 65536 {
+		t.Fatalf("测试数据应让规则段落到预算之外: offset=%d", res.Offset)
+	}
+	if !strings.Contains(res.Warning, "65536") {
+		t.Fatalf("应给出 dsh 预算警告: %q", res.Warning)
+	}
+	// 正常形态不该有警告。
+	dir2 := t.TempDir()
+	path2 := filepath.Join(dir2, "AGENTS.md")
+	if err := os.WriteFile(path2, []byte("# 全局\n\n## 一\n\n内容\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Apply(path2, DefaultBlock(), false, false); err != nil {
+		t.Fatalf("install 失败: %v", err)
+	} else if res.Warning != "" {
+		t.Fatalf("正常形态不该警告: %q", res.Warning)
+	}
+}
+
+// 预算警告的边界：完全在预算外 vs 跨过 65536（被截断，更糟——dsh 读到半截规则）。
+func TestHarnessBudgetWarningBoundaries(t *testing.T) {
+	block := DefaultBlock()
+	// 正常：完整在预算内。
+	if w := harnessBudgetWarning("前言\n"+block+"\n尾", 65536); w != "" {
+		t.Fatalf("完整在预算内不该警告: %q", w)
+	}
+	// 起始在预算外。
+	big := strings.Repeat("x", 70000)
+	if w := harnessBudgetWarning(big+"\n"+block, 65536); !strings.Contains(w, "超出") {
+		t.Fatalf("完全在预算外应报超出: %q", w)
+	}
+	// 跨过预算：整段长度 > 预算余量。
+	pad := 65536 - 100
+	if w := harnessBudgetWarning(strings.Repeat("y", pad)+"\n"+block, 65536); !strings.Contains(w, "跨过") || !strings.Contains(w, "半截") {
+		t.Fatalf("跨过预算应报截断: %q", w)
+	}
+}
+
+// dry-run 也要给预算警告（预检脚本要能提前看到）。
+func TestApplyDryRunCarriesBudgetWarning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	big := strings.Repeat("前言内容\n", 20000) + "# 标题\n\n内容\n"
+	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Apply(path, DefaultBlock(), false, true)
+	if err != nil {
+		t.Fatalf("dry-run 失败: %v", err)
+	}
+	if res.Warning == "" {
+		t.Fatal("dry-run 也应带预算警告")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != big {
+		t.Fatal("dry-run 不该改文件")
+	}
+}
+
+// 用户真改过内容（改一行/删一行/加一段）仍走内容等价移除，不能被备份覆盖；
+// 只动空行的编辑会被当成「没改过」按备份还原——这是显式契约，钉住它。
+func TestUninstallRespectsUserEdits(t *testing.T) {
+	src := "# 全局约定\n正文\n\n## 第一节\n内容\n"
+	cases := []struct {
+		name    string
+		edit    func(string) string
+		restore bool   // true 表示应走「逐字节还原」
+		want    string // 非还原时应保留在结果里的用户内容
+	}{
+		{"改一行", func(s string) string { return strings.Replace(s, "正文", "用户改过的正文", 1) }, false, "用户改过的正文"},
+		{"删一行", func(s string) string { return strings.Replace(s, "正文\n", "", 1) }, false, "## 第一节"},
+		{"加一段", func(s string) string { return s + "\n用户新加的一段\n" }, false, "用户新加的一段"},
+		{"只加空行", func(s string) string { return strings.Replace(s, "正文\n", "正文\n\n\n", 1) }, true, ""},
+	}
+	for _, tc := range cases {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "AGENTS.md")
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+			t.Fatalf("%s install: %v", tc.name, err)
+		}
+		cur, _ := os.ReadFile(path)
+		if err := os.WriteFile(path, []byte(tc.edit(string(cur))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Apply(path, DefaultBlock(), true, false)
+		if err != nil {
+			t.Fatalf("%s uninstall: %v", tc.name, err)
+		}
+		got, _ := os.ReadFile(path)
+		restored := strings.Contains(res.Message, "逐字节还原")
+		if restored != tc.restore {
+			t.Fatalf("%s: 期望 restore=%v，实际 %q", tc.name, tc.restore, res.Message)
+		}
+		if strings.Contains(string(got), StartMarker) {
+			t.Fatalf("%s: 规则段应被移除", tc.name)
+		}
+		if tc.want != "" && !strings.Contains(string(got), tc.want) {
+			t.Fatalf("%s: 用户内容被覆盖了:\n%q", tc.name, got)
+		}
+	}
+}
