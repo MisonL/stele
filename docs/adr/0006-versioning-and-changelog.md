@@ -20,7 +20,7 @@ Release 就是 CHANGELOG 的段，不另写一套。
 **切版走 `scripts/bump.sh`，一条命令做完且全程可校验**：
 
 ```
-make bump BUMP=PATCH [--tag=1]   # 或 scripts/bump.sh PATCH [--tag]
+make bump BUMP=PATCH [TAG=1]   # 或 scripts/bump.sh PATCH [--tag]
 scripts/bump.sh --tag-current    # 只把「已切版待发布」的当前版本打成 tag
 ```
 
