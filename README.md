@@ -100,7 +100,7 @@ stele ls
 | `stele rules install\|uninstall\|status [--agents-file P]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`） |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。文件名里有控制字符时
-显示成 `\xNN` 转义形式（防终端注入），这个转义形式也能直接当 id 用。
+显示成 `\xNN` 转义形式（防终端注入），这个转义形式也能直接当 id 用（十六进制大小写都认）。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，
 读会报歧义并列出两条，写必须显式指定——不会替你选，也不会改错对象。
 

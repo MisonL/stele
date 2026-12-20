@@ -4,6 +4,10 @@
 #   ./verify.sh --quick  # 跳过 -race（省时间）
 set -eu
 
+# git 的重定向变量会改写到别处（GIT_DIR/GIT_WORK_TREE/...）：本脚本里会 git init 与
+# remote add，不清掉就可能作用到调用者的真实仓库上（acceptance.sh / versioning.sh 同样处理）。
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1

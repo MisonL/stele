@@ -167,7 +167,7 @@ func collectHits(scopes []*store.Scope, name string) ([]found, error) {
 	// add 会把标题里的空格转成下划线落盘，而用户手里拿到的常常是标题原文。
 	// 精确名找不到时再按标题形式试一次，避免「ls 看着有、cat 说没有」。
 	base := strings.TrimSuffix(name, ".md")
-	if slug := guard.Slug(base); slug != base {
+	if slug := guard.Slug(base); slug != "" && slug != base {
 		return collectExact(scopes, slug+".md")
 	}
 	return nil, nil

@@ -1067,11 +1067,82 @@ func TestEscapedIDFromLsCanBeUsedAsID(t *testing.T) {
 	if etag == "" {
 		t.Fatalf("应能从 cat 输出里拿到 etag:\n%s", out)
 	}
+	code, _, errOut = runCLI(t, "", "edit", escapedID, "--scope", "global", "--etag", etag, "改过的正文")
+	if code != 0 {
+		t.Fatalf("用转义形式做 id 应能 edit: %d %s", code, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "cat", escapedID, "--scope", "global")
+	if code != 0 || !strings.Contains(out, "改过的正文") {
+		t.Fatalf("edit 后应能读回新正文: %d %s\n%s", code, errOut, out)
+	}
+	etag = ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "etag: ") {
+			etag = strings.TrimSpace(strings.SplitN(strings.TrimPrefix(line, "etag: "), " ", 2)[0])
+		}
+	}
 	code, _, errOut = runCLI(t, "", "rm", escapedID, "--scope", "global", "--etag", etag)
 	if code != 0 {
 		t.Fatalf("用转义形式做 id 应能 rm: %d %s", code, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(gdir, rawName)); !os.IsNotExist(err) {
 		t.Fatalf("rm 后文件应被删掉: %v", err)
+	}
+}
+
+// 转义还原后越界 / 非法的 id 仍是用法错误（2）：路径分隔符、点前缀、NUL。
+func TestUnescapedInvalidIDsAreUsageErrors(t *testing.T) {
+	setupRepo(t)
+	for _, id := range []string{`\x2f等等`, `\x2e\x2e`, `\x2este\stele-trash-x`, `\x00`, `x\x00y`} {
+		code, _, errOut := runCLI(t, "", "cat", "--scope", "global", id)
+		if code != 2 {
+			t.Fatalf("id %q 应 exit 2，实际 %d：%s", id, code, errOut)
+		}
+	}
+}
+
+// 只有控制字符且不存在的 id：报「记忆不存在」（1），不该被 slug 回退成 `.md` 报非法文件名。
+func TestControlOnlyMissingIDReportsNotFound(t *testing.T) {
+	setupRepo(t)
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", `\x1b`)
+	if code != 1 {
+		t.Fatalf("不存在的控制字符 id 应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.Contains(errOut, "非法文件名") {
+		t.Fatalf("应报记忆不存在，而不是非法文件名: %s", errOut)
+	}
+}
+
+// 错误信息里回显的 id 必须转义（转义形式还原后含控制字符，不能再原样打到 stderr）。
+func TestMutationErrorsEscapeControlCharID(t *testing.T) {
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawName := "带\x1b[31m文件.md"
+	if err := os.WriteFile(filepath.Join(gdir, rawName), []byte("---\ntitle: 怪\nwhen: 触发\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escaped := `带\x1b[31m文件`
+	// rm 缺 etag（用法错误 2）。
+	code, _, errOut := runCLI(t, "", "rm", "--scope", "global", escaped)
+	if code != 2 {
+		t.Fatalf("缺 etag 应 exit 2，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("rm 报错里的 id 应转义: %q", errOut)
+	}
+	// edit etag 不匹配（运行时失败 1）。
+	code, _, errOut = runCLI(t, "", "edit", escaped, "--scope", "global", "--etag", "deadbeefdead", "新正文")
+	if code != 1 {
+		t.Fatalf("etag 不匹配应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("edit 报错里的 id 应转义: %q", errOut)
+	}
+	// 写歧义（project/global 同名）时的报错也要转义。
+	if err := os.MkdirAll(filepath.Join(home, "projects"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
