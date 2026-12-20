@@ -136,6 +136,8 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runDoctor(rest)
 	case "sync":
 		return c.runSync(rest)
+	case "clean":
+		return c.runClean(rest)
 	case "rules":
 		return c.runRules(rest)
 	case "skill":
