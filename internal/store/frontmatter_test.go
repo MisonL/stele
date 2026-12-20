@@ -318,16 +318,40 @@ func TestBlockScalarIndentAndUnknownKey(t *testing.T) {
 }
 
 // 块标量头后面的注释（`title: | # 备注`）是合法 YAML；不能把它当值，也不能把续行留成孤儿。
+// 负例（引号里的 #、普通标量里的 #）不能被误剥。
 func TestBlockScalarHeaderWithComment(t *testing.T) {
-	d := ParseDoc("c.md", "---\ntitle: | # 备注\n  commented title\nwhen: w\n---\nbody\n")
-	if d.Title != "commented title" {
-		t.Fatalf("带注释的块标量头应折叠出 commented title，实际 %q", d.Title)
+	cases := []struct {
+		name, fm, wantTitle string
+	}{
+		{"竖线带注释", "title: | # 备注\n  commented title\nwhen: w\n", "commented title"},
+		{"折叠带注释", "title: >- # x\n  folded title\nwhen: w\n", "folded title"},
+		{"缩进指示符加注释", "title: |2 # y\n  indented title\nwhen: w\n", "indented title"},
+		{"when 块标量带注释", "title: t\nwhen: | # when 注释\n  ww\n", "t"},
 	}
-	out := RenderDoc(Doc{Title: "新", When: d.When, Body: d.Body, fm: d.fm, HasFrontmatter: true})
-	if strings.Contains(out, "commented title") {
-		t.Fatalf("写回后不该留下孤儿续行:\n%s", out)
+	for _, tc := range cases {
+		d := ParseDoc("c.md", "---\n"+tc.fm+"---\nbody\n")
+		if d.Title != tc.wantTitle {
+			t.Fatalf("%s: 标题应为 %q，实际 %q", tc.name, tc.wantTitle, d.Title)
+		}
+		out := RenderDoc(Doc{Title: "新", When: d.When, Body: d.Body, fm: d.fm, HasFrontmatter: true})
+		if strings.Contains(out, "commented title") || strings.Contains(out, "folded title") || strings.Contains(out, "indented title") {
+			t.Fatalf("%s: 写回后不该留下孤儿续行:\n%s", tc.name, out)
+		}
+		if again := ParseDoc("c.md", out); again.Title != "新" {
+			t.Fatalf("%s: 往返不稳定: %q", tc.name, again.Title)
+		}
 	}
-	if again := ParseDoc("c.md", out); again.Title != "新" || again.When != "w" {
-		t.Fatalf("往返不稳定: %q %q", again.Title, again.When)
+	// 负例 1：引号里的 # 不是注释（首字符不是 |/>，不该被剥）。
+	q := ParseDoc("q.md", "---\ntitle: \"> # not a comment\"\nwhen: w\n---\nbody\n")
+	if q.Title != "> # not a comment" {
+		t.Fatalf("引号里的 # 不该被剥，实际 %q", q.Title)
+	}
+	// 负例 2：普通标量带 # —— 与改动前一致（值含 #），且写回不丢。
+	p := ParseDoc("p.md", "---\ntitle: a # b\nwhen: w\n---\nbody\n")
+	if p.Title != "a # b" {
+		t.Fatalf("普通标量里的 # 与既有行为不一致: %q", p.Title)
+	}
+	if back := ParseDoc("p.md", RenderDoc(Doc{Title: p.Title, When: p.When, Body: p.Body, fm: p.fm, HasFrontmatter: true})); back.Title != "a # b" {
+		t.Fatalf("普通标量写回丢内容: %q", back.Title)
 	}
 }
