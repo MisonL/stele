@@ -96,7 +96,7 @@ stele ls
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥（阻断，exit 1）；跨作用域同名、孤儿目录、读不动的文件与目录（提示级，不影响退出码） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
-| `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
+| `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
 | `stele skill install\|status\|uninstall [--dry-run] [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
 | `stele rules install\|uninstall\|status [--agents-file P]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`） |
 

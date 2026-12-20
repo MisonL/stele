@@ -433,3 +433,49 @@ func TestEditAndRemoveRejectSymlinkedFile(t *testing.T) {
 		t.Fatalf("目录外的文件不该被动过: %v %q", err, string(data))
 	}
 }
+
+// 删除失败时仍返回已删掉的项：CLI 靠这个把已删项报出来，不能因为一个删不掉就吞掉。
+func TestCleanLeftoversReturnsRemovedOnFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受权限位约束")
+	}
+	dir := t.TempDir()
+	// 目录只读后清理一个残留会失败，但返回的 removed 要带上删掉的那一个。
+	sc := &Scope{Dir: dir}
+	if err := os.WriteFile(filepath.Join(dir, ".stele-tmp-good"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := sc.CleanLeftovers(false)
+	if err != nil || len(removed) != 1 {
+		t.Fatalf("一次删除应成功: %v %v", removed, err)
+	}
+	// 只读目录里删不掉：错误是结构化的 *CleanFileError（带文件名，供 CLI 转义），
+	// 且文件还在。
+	if err := os.WriteFile(filepath.Join(dir, ".stele-tmp-locked"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dir, 0o700) }()
+	removed, err = sc.CleanLeftovers(false)
+	if err == nil {
+		t.Fatal("只读目录里删除应失败")
+	}
+	if len(removed) != 0 {
+		t.Fatalf("一个都没删掉时 removed 应为空: %+v", removed)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".stele-tmp-locked")); statErr != nil {
+		t.Fatalf("删除失败的文件应还在: %v", statErr)
+	}
+	if _, ok := err.(*CleanFileError); !ok {
+		t.Fatalf("删除失败应返回 *CleanFileError（供 CLI 转义文件名），实际 %T: %v", err, err)
+	}
+	var ce *CleanFileError
+	if !errors.As(err, &ce) {
+		t.Fatal("errors.As 取不到 CleanFileError")
+	}
+	if ce.File != ".stele-tmp-locked" {
+		t.Fatalf("错误里要带文件名: %+v", ce)
+	}
+}

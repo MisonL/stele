@@ -8,7 +8,9 @@
   `doctor` 会报出这类残留并说「确认无正在进行的写入后可删」，但 `stele` 的命令都不收
   点开头的名字——以前只能手工 `rm`。现在在目录锁内只删这两种前缀的普通文件（不碰
   `.stele.lock`、不跟随软链、目录不存在时不建目录），`--dry-run` 只列不删，
-  `--json` 给出 `dry_run` 与 `removed`（scope/file/kind/size）。
+  `--json` 给出 `dry_run` 与 `removed`（scope/file/kind/size）。SKILL.md 也加了一行
+  指引，升级后跑一次 `stele skill install` 让已装 skill 跟上（`stele skill status` 会
+  提示 current:false）。
 
 ## [0.5.3] - 2026-12-19
 

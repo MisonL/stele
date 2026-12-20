@@ -15,6 +15,18 @@ const (
 	TmpPrefix   = ".stele-tmp-"   // 原子写中途的临时文件
 )
 
+// CleanFileError 是删除某个残留文件失败时的错误。文件名留在结构里而不是塞进字符串，
+// 好让 CLI 层按显示口径转义（控制字符文件名不能原样打到终端）。
+type CleanFileError struct {
+	File string
+	Err  error
+}
+
+func (e *CleanFileError) Error() string {
+	return fmt.Sprintf("删除残留 %s 失败: %v", e.File, e.Err)
+}
+func (e *CleanFileError) Unwrap() error { return e.Err }
+
 // Leftover 是作用域目录里残留的中间态文件。
 type Leftover struct {
 	File string `json:"file"`
@@ -80,7 +92,7 @@ func (sc *Scope) CleanLeftovers(dryRun bool) ([]Leftover, error) {
 	removed := make([]Leftover, 0, len(items))
 	for _, it := range items {
 		if err := os.Remove(filepath.Join(sc.Dir, it.File)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, fmt.Errorf("删除残留 %s 失败: %w", it.File, err)
+			return removed, &CleanFileError{File: it.File, Err: err}
 		}
 		removed = append(removed, it)
 	}

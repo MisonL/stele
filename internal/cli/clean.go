@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+
+	"stele/internal/store"
 )
 
 // cleanRemoved 是一条被清掉的残留（JSON 形态）。
@@ -35,30 +37,36 @@ func (c *ctx) runClean(argv []string) int {
 	scopes, err := c.scopesFor(p.str("scope", "all"))
 	c.noteNoProject()
 	if err != nil {
-		if errors.Is(err, errBadScope) || errors.Is(err, errNoRepo) {
+		if errors.Is(err, errBadScope) {
 			return c.usage("%v", err)
 		}
+		// 非仓库里 --scope project 与 ls/cat/add 等一致：运行时失败（1），不是用法错误。
 		return c.fail("%v", err)
 	}
 	dry := p.boolean("dry-run")
 	res := cleanResult{DryRun: dry, Removed: []cleanRemoved{}}
+	var firstErr error
 	for _, sc := range scopes {
 		items, err := sc.CleanLeftovers(dry)
-		if err != nil {
-			return c.fail("%v", err)
-		}
+		// 即使中途失败，已经删掉的也要报出来（此前丢弃 removed，stdout 为空）。
 		for _, it := range items {
 			res.Removed = append(res.Removed, cleanRemoved{
 				Scope: string(sc.Kind), File: it.File, Kind: it.Kind, Size: it.Size,
 			})
 		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	if p.boolean("json") {
-		return c.writeJSON(res)
+		if code := c.writeJSON(res); code != 0 {
+			return code
+		}
+		return c.cleanFail(firstErr)
 	}
 	if len(res.Removed) == 0 {
 		fmt.Fprintln(c.out, "没有残留文件")
-		return 0
+		return c.cleanFail(firstErr)
 	}
 	for _, it := range res.Removed {
 		verb := "已删除"
@@ -72,5 +80,18 @@ func (c *ctx) runClean(argv []string) int {
 	} else {
 		fmt.Fprintf(c.out, "清掉 %d 个残留文件\n", len(res.Removed))
 	}
-	return 0
+	return c.cleanFail(firstErr)
+}
+
+// cleanFail 把删除失败报成运行时错误（1）；错误里的文件名按显示口径转义。
+func (c *ctx) cleanFail(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ce *store.CleanFileError
+	if errors.As(err, &ce) {
+		// OS 错误里带着完整路径（含原始文件名）——整条都要转义，不然控制字符还是进了终端。
+		return c.fail("删除残留 %s 失败: %v", displayName(ce.File), displayName(ce.Err.Error()))
+	}
+	return c.fail("%v", err)
 }

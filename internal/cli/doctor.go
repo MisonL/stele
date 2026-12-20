@@ -178,6 +178,11 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			if de.IsDir() {
 				continue
 			}
+			// 与 stele clean 同口径：只有普通文件才算改名/原子写残留。软链、FIFO 这些
+			// 不是 stele 的中间态，clean 不会动它们——报了又说「clean 会清掉」就是假话。
+			if !de.Type().IsRegular() {
+				continue
+			}
 			if strings.HasPrefix(de.Name(), store.TrashPrefix) {
 				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（stele clean 会清掉它们）")
 				continue
