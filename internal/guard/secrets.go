@@ -57,9 +57,13 @@ func StripPrivate(s string) string {
 	if !strings.Contains(strings.ToLower(s), "<private>") {
 		return s
 	}
-	s = privateBlock.ReplaceAllString(s, "")
-	s = collapseBlankRuns(s)
-	return s
+	stripped := privateBlock.ReplaceAllString(s, "")
+	if stripped == s {
+		// 只有字面的 `<private>` 字样、没有闭合的 `</private>`：什么都没剔除，
+		// 就不能动格式（以前会顺手折叠正文里的连续空行）。
+		return s
+	}
+	return collapseBlankRuns(stripped)
 }
 
 func collapseBlankRuns(s string) string {

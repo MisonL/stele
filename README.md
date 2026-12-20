@@ -122,7 +122,7 @@ $ stele add --title "发版审批人" --when "涉及生产发布或上线交接�
 已写入 project/发版审批人.md（etag 77db843f2479）
 
 $ stele cat 发版审批人
-# 发版审批人 (project/发版审批人.md)
+# 发版审批人 (project/发版审批人)
 etag: 77db843f2479 | age: today
 when: 涉及生产发布或上线交接时触发
 
