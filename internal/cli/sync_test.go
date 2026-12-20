@@ -816,3 +816,50 @@ func TestSyncCustomGitignoreKeepsLockIgnored(t *testing.T) {
 		t.Fatalf("自定义 .gitignore 时工作区应干净（锁文件不该是 ??）: %v\\n%s", err, b)
 	}
 }
+
+// 提交清单里的文件名必须按字面传给 git：名为 `*.md` 的记忆不能让 git 递归吃掉
+// 子目录里未扫描的文件（那会绕过密钥扫描），`:(magic)`/`?`/`[` 也不能让 sync 失败。
+func TestSyncTreatsFileNamesLiterally(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许 * ? [ 等字符")
+	}
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(filepath.Join(gdir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 子目录里放一个带密钥、从未经过扫描的文件。
+	secret := "---\ntitle: nested\nwhen: w\n---\n\nAKIAIOSFODNN7EXAMPLE\n"
+	if err := os.WriteFile(filepath.Join(gdir, "sub", "nested.md"), []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 名字本身是 glob 的记忆。
+	if err := os.WriteFile(filepath.Join(gdir, "*.md"), []byte("---\ntitle: star\nwhen: w\n---\n\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 名字带 git magic 前缀的记忆。
+	magic := ":(icase)x.md"
+	if err := os.WriteFile(filepath.Join(gdir, magic), []byte("---\ntitle: m\nwhen: w\n---\n\nb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "", "sync", "--scope", "global"); code != 0 {
+		t.Fatalf("含 glob/magic 文件名的目录 sync 应成功: %d\n%s", code, errOut)
+	}
+	cmd := exec.Command("git", "-c", "core.quotepath=false", "show", "--name-only", "--format=", "HEAD")
+	cmd.Dir = gdir
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git show 失败: %v\n%s", err, b)
+	}
+	files := string(b)
+	if strings.Contains(files, "sub/nested.md") {
+		t.Fatalf("子目录里未扫描的文件被带进了提交:\n%s", files)
+	}
+	for _, want := range []string{"*.md", magic} {
+		if !strings.Contains(files, want) {
+			t.Fatalf("提交里应有 %q（按字面）:\n%s", want, files)
+		}
+	}
+}
