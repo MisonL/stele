@@ -821,7 +821,7 @@ func TestSyncCustomGitignoreKeepsLockIgnored(t *testing.T) {
 // 子目录里未扫描的文件（那会绕过密钥扫描），`:(magic)`/`?`/`[` 也不能让 sync 失败。
 func TestSyncTreatsFileNamesLiterally(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 文件名不允许 * ? [ 等字符")
+		t.Skip("Windows 文件名不允许 * ? : 等字符（[ 合法）")
 	}
 	gitEnv(t)
 	home, _ := setup(t)
