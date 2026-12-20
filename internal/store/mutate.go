@@ -156,6 +156,9 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 		return nil, fmt.Errorf("获取锁失败: %w", err)
 	}
 	defer lock.release()
+	// 写操作都收紧目录权限：SECURITY/DESIGN 承诺 0700，不能只在 add 时兑现
+	// （edit/rm 也写入这个目录，且「下次写入会自动收紧」的文案得是真的）。
+	tightenDirMode(sc.Dir)
 
 	// 软链检查在锁内做（与 Add 一致）：锁外检查后再取锁，中间文件可能被换成
 	// 软链——那就是一个 TOCTOU 窗口。
@@ -274,6 +277,8 @@ func (sc *Scope) Remove(file, etag string) (*Result, error) {
 		return nil, fmt.Errorf("获取锁失败: %w", err)
 	}
 	defer lock.release()
+	// 同 Edit：写目录的路径都收紧权限（rm 也改目录内容）。
+	tightenDirMode(sc.Dir)
 
 	// 软链检查在锁内做（与 Add、Edit 一致）：避免检查与操作之间的 TOCTOU 窗口。
 	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {

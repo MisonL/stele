@@ -92,14 +92,16 @@ stele ls
 | `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
 | `stele add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
 | `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
-| `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里，且删除不会被自动提交。删前先 `stele cat` 看一眼） |
+| `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼） |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥（阻断，exit 1）；跨作用域同名、孤儿目录、读不动的文件与目录（提示级，不影响退出码） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
+| `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列 |
 | `stele skill install\|status\|uninstall [--dry-run] [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |
 | `stele rules install\|uninstall [--dry-run]\|status [--agents-file P]` | 管理主档里的规则段；写操作要求 `P` 是绝对路径，主档目录不存在会先建好（`--json` 里出现 `created_dir`）；`--dry-run` 只属于 `install|uninstall` |
 
-`ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
+`ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。文件名里有控制字符时
+显示成 `\xNN` 转义形式（防终端注入），这个转义形式也能直接当 id 用（十六进制大小写都认）。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，
 读会报歧义并列出两条，写必须显式指定——不会替你选，也不会改错对象。
 

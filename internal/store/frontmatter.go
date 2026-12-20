@@ -171,12 +171,18 @@ func quoteValue(v string) string {
 	}
 	need := strings.Contains(v, ": ") || strings.Contains(v, " #") ||
 		strings.ContainsAny(v, "\"") ||
+		// 单引号开头/结尾必须引：否则 unquote 会把 `'abc'` 当成 YAML 单引号标量剥掉引号，
+		// 写回时又落成 `abc`——标题里的引号就这么永久丢了。
+		strings.HasPrefix(v, "'") || strings.HasSuffix(v, "'") ||
 		strings.HasPrefix(v, " ") || strings.HasSuffix(v, " ")
 	if !need {
 		switch v[0] {
 		case '-', '[', ']', '{', '}', '&', '*', '!', '?', '|', '>', '@', '`', '#', '%', ',':
 			need = true
 		}
+	}
+	if !need && looksLikeYAMLScalar(v) {
+		need = true
 	}
 	if !need {
 		return v
@@ -344,4 +350,78 @@ func TruncateRunes(s string, n int) string {
 		return s
 	}
 	return string(runes[:n])
+}
+
+// looksLikeYAMLScalar 判断值会不会被标准 YAML 解析器读成非字符串标量（或语法坏掉）：
+// 布尔/null/数字/日期/尾冒号。对这些值 `title: true` 在 PyYAML 里是 bool 而不是 "true"，
+// `title: 123` 是 int，`title: null` 是 None，`title: 2026-12-20` 是 date，
+// `title: a:` 直接解析失败。它们必须是带引号的字符串。
+func looksLikeYAMLScalar(v string) bool {
+	if strings.HasSuffix(v, ":") {
+		return true
+	}
+	low := strings.ToLower(v)
+	switch low {
+	case "true", "false", "yes", "no", "on", "off", "y", "n",
+		"null", "~", ".inf", "+.inf", "-.inf", ".nan":
+		return true
+	}
+	if looksLikeNumber(v) || looksLikeDate(v) {
+		return true
+	}
+	return false
+}
+
+// looksLikeNumber 覆盖 YAML 数字：可选正负号、整数、小数、科学计数、下划线与
+// 0x/0o 前缀。只要「像一个数」就加引号，宁严勿松。
+func looksLikeNumber(v string) bool {
+	s := v
+	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
+		s = s[1:]
+	}
+	if s == "" {
+		return false
+	}
+	digits := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.' || c == '_' || c == 'e' || c == 'E' || c == 'x' || c == 'X' ||
+			c == 'o' || c == 'O' || c == '+' || c == '-':
+		default:
+			return false
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	// 至少得真的是个数值形状：首位是数字或 '.'，或 0x/0o。
+	if (s[0] >= '0' && s[0] <= '9') || s[0] == '.' {
+		return true
+	}
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") || strings.HasPrefix(s, "0o") || strings.HasPrefix(s, "0O") {
+		return true
+	}
+	return false
+}
+
+// looksLikeDate 覆盖 YYYY-MM-DD（PyYAML 会解析成 datetime.date）。
+func looksLikeDate(v string) bool {
+	if len(v) != 10 {
+		return false
+	}
+	for i, c := range []byte(v) {
+		if i == 4 || i == 7 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }

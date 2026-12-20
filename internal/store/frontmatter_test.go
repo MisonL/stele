@@ -186,3 +186,58 @@ func TestParseDocFlattensMultilineValue(t *testing.T) {
 		t.Fatalf("frontmatter 里不能出现裸换行:\n%s", out)
 	}
 }
+
+// 标题首尾带单引号时，写出去再读回来不能把引号丢掉（quoteValue 必须加双引号包住）。
+func TestSingleQuotedTitleRoundTrips(t *testing.T) {
+	for _, title := range []string{"'abc'", "''", "'", "a'b", "'a", "a'"} {
+		doc := Doc{Title: title, When: "触发", Body: "正文\n"}
+		parsed := ParseDoc(title+".md", RenderDoc(doc))
+		if parsed.Title != title {
+			t.Errorf("title %q 往返后变成 %q（原始渲染：%q）", title, parsed.Title, RenderDoc(doc))
+		}
+		// 再渲染一次不能变样（edit 写回后不该继续丢东西）。
+		again := ParseDoc(title+".md", RenderDoc(parsed))
+		if again.Title != title {
+			t.Errorf("title %q 二次往返变成 %q", title, again.Title)
+		}
+	}
+}
+
+// YAML 非字符串标量（bool/null/数字/日期/尾冒号）要加引号：否则 PyYAML 读出来
+// 不是字符串（true→bool、123→int、null→None、2026-12-20→date、a: 直接解析失败）。
+func TestYAMLScalarTitlesAreQuoted(t *testing.T) {
+	cases := []struct {
+		title string
+		want  string // 渲染出来的 title 行
+	}{
+		{"true", `title: "true"`},
+		{"False", `title: "False"`},
+		{"yes", `title: "yes"`},
+		{"null", `title: "null"`},
+		{"~", `title: "~"`},
+		{"123", `title: "123"`},
+		{"-45", `title: "-45"`},
+		{"3.14", `title: "3.14"`},
+		{"2026-12-20", `title: "2026-12-20"`},
+		{"a:", `title: "a:"`},
+		{".inf", `title: ".inf"`},
+	}
+	for _, tc := range cases {
+		doc := Doc{Title: tc.title, When: "触发", Body: "正文\n"}
+		rendered := RenderDoc(doc)
+		if !strings.Contains(rendered, tc.want+"\n") {
+			t.Errorf("标题 %q 应渲染成 %s，实际:\n%s", tc.title, tc.want, rendered)
+		}
+		parsed := ParseDoc("x.md", rendered)
+		if parsed.Title != tc.title {
+			t.Errorf("标题 %q 往返后变成 %q", tc.title, parsed.Title)
+		}
+	}
+	// 普通带数字的标题不该被误加引号。
+	for _, title := range []string{"发版审批人", "3 条约定", "v2 发布", "2026 年计划"} {
+		rendered := RenderDoc(Doc{Title: title, When: "触发", Body: "正文\n"})
+		if !strings.Contains(rendered, "title: "+title+"\n") {
+			t.Errorf("普通标题 %q 不该被加引号:\n%s", title, rendered)
+		}
+	}
+}
