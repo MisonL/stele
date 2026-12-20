@@ -354,7 +354,12 @@ var redirectingGitVars = map[string]bool{
 	// 别人的钩子（任意代码执行）——和 GIT_DIR 是同一类优先级问题。
 	"GIT_CONFIG_COUNT":      true,
 	"GIT_CONFIG_PARAMETERS": true,
+	// 指向别处的全局/系统配置：能设 core.hooksPath，让 sync 的 commit 执行外部钩子
+	// （与 GIT_CONFIG_COUNT/PARAMETERS 是同一类注入）。
+	"GIT_CONFIG_GLOBAL":     true,
+	"GIT_CONFIG_SYSTEM":     true,
 	"GIT_TERMINAL_PROMPT":   true, // 下面统一追加成 0，先剔掉用户那份
+	"GIT_LITERAL_PATHSPECS": true, // 下面统一追加成 1，先剔掉用户那份
 }
 
 // redirectingGitVarPrefixes 是带序号后缀的 config 注入变量
@@ -374,6 +379,12 @@ func isRedirectingGitVar(name string) bool {
 }
 
 // syncGitEnv 组装 git 子进程的环境：去掉重定向变量，并保持非交互。
+//
+// GIT_LITERAL_PATHSPECS=1 是安全要求，不是便利选项：提交清单里的文件名原样传给
+// git，不能当 glob / magic pathspec 展开——名为 `*.md` 的记忆会让
+// `git add -- '*.md'` 跨目录递归匹配（`*` 能匹配 `/`），把子目录里从未经过密钥扫描
+// 的文件一起提交；`:(…)` / `:/` 这类 magic 前缀会让 add 直接失败（`?`、`[` 会按
+// glob 展开出别的顶层名字）。用户的同名变量先剔掉再统一设。
 func syncGitEnv() []string {
 	env := make([]string, 0, len(os.Environ())+1)
 	for _, kv := range os.Environ() {
@@ -383,7 +394,7 @@ func syncGitEnv() []string {
 		}
 		env = append(env, kv)
 	}
-	return append(env, "GIT_TERMINAL_PROMPT=0")
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1")
 }
 
 // git 在 dir 里跑一条 git 子命令，带超时。
