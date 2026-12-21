@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `stele find` 用 `--limit` 截断时没有任何提示：结果里少了条目，用户和脚本都看不出
+  是「只有这么多」还是「被截掉了」。现在截断时往 stderr 打一行「还有 N 条匹配未显示
+  （用 --limit M 查看全部）」，`--json` 的 stdout 仍是纯数组（形状不变）。
+- 文档补一句参数分隔符：查询词/正文以 `-` 开头时用 `--`（`stele find -- --push`、
+  `stele add --title X -- "sync --push 失败时…"`）——`parseFlags` 本来就支持，只是没写。
+
 ## [0.5.7] - 2026-12-20
 
 ### Fixed

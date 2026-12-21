@@ -1485,3 +1485,36 @@ func TestListedIDsUsableForOddFileNames(t *testing.T) {
 		t.Fatalf("前导空格的 id 应能 rm: %d %s", code, errOut)
 	}
 }
+
+// --limit 截断时要在 stderr 说还有多少条（JSON 的 stdout 仍是纯数组）。
+func TestFindLimitTruncationHint(t *testing.T) {
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		body := "---\ntitle: " + name + " 审批\nwhen: 涉及审批时\n---\n\n审批流程\n"
+		if err := os.WriteFile(filepath.Join(gdir, name+".md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "1", "--json")
+	if code != 0 {
+		t.Fatalf("find 失败: %d %s", code, errOut)
+	}
+	var res []map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("stdout 不是纯 JSON: %v\n%s", err, out)
+	}
+	if len(res) != 1 {
+		t.Fatalf("--limit 1 应只返回 1 条: %d", len(res))
+	}
+	if !strings.Contains(errOut, "还有 2 条匹配未显示") {
+		t.Fatalf("应在 stderr 说明截断: %q", errOut)
+	}
+	// 不截断时不该出现提示。
+	if _, _, errOut := runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "5", "--json"); strings.Contains(errOut, "未显示") {
+		t.Fatalf("未截断时不该提示: %q", errOut)
+	}
+}

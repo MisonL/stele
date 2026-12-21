@@ -83,7 +83,8 @@ func (c *ctx) runFind(argv []string) int {
 		}
 	}
 	hits = matched
-	if len(hits) > limit {
+	total := len(hits)
+	if total > limit {
 		hits = hits[:limit]
 	}
 
@@ -102,6 +103,11 @@ func (c *ctx) runFind(argv []string) int {
 		for _, name := range unreadable {
 			fmt.Fprintf(c.errw, "读取失败: %s（权限或内容损坏，未纳入检索）\n", name)
 		}
+	}
+	if total > limit {
+		// --json 的 stdout 是数组（形状固定），截断信息只能走 stderr：
+		// 否则脚本和人都看不出「还有 N 条被 --limit 截掉」。
+		fmt.Fprintf(c.errw, "还有 %d 条匹配未显示（用 --limit %d 查看全部）\n", total-limit, total)
 	}
 	if p.boolean("json") {
 		if code := c.writeJSON(results); code != 0 {
