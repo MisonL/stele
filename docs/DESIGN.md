@@ -88,7 +88,7 @@ stele cat  [--scope all] <id>...          # 一次最多 5 个
 stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [正文...]
 stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正文...]
 stele rm   <id> [--scope project] --etag E
-stele find <关键词...> [--scope all] [--limit 8]
+stele find <关键词...> [--scope all] [--limit 8]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
 stele doctor [--scope all]
 stele rules install|uninstall [--dry-run] [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
 stele rules status [--agents-file P] [--json]

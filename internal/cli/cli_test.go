@@ -1517,4 +1517,15 @@ func TestFindLimitTruncationHint(t *testing.T) {
 	if _, _, errOut := runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "5", "--json"); strings.Contains(errOut, "未显示") {
 		t.Fatalf("未截断时不该提示: %q", errOut)
 	}
+	// 文本模式：提示走 stderr，不能混进 stdout。
+	code, out, errOut = runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "1")
+	if code != 0 {
+		t.Fatalf("文本模式 find 失败: %d %s", code, errOut)
+	}
+	if strings.Contains(out, "未显示") {
+		t.Fatalf("提示不该混进 stdout:\n%s", out)
+	}
+	if !strings.Contains(errOut, "还有 2 条匹配未显示") {
+		t.Fatalf("文本模式也应在 stderr 提示截断: %q", errOut)
+	}
 }
