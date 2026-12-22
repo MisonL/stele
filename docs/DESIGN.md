@@ -25,7 +25,7 @@ stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | 
 **非目标**
 
 - 不承诺与任何既有工具（SMem、Claude 原生记忆）的存储布局或 ID 兼容；只保留读兼容
-  （`name`/`description` 键别名与未知键原样保留，见 ADR 0008）。
+  （`name`→`title`、`description`/`desc`→`when` 的键别名与未知键原样保留，见 ADR 0008）。
 - 不做向量检索、embedding、自动摘要。
 - 不做自动注入（那是 hook 的活，也是侵入的来源）。
 - 不提供 MCP server（见 §6）。
@@ -41,7 +41,9 @@ ${STELE_HOME:-~/.stele}/
         └── <slug>.md
 ```
 
-`repo-id` = `<主仓库目录名 slug>-<identity 的 sha256 前 10 位>`：identity 取归一化的
+`repo-id` = `<主仓库目录名 slug>-<identity 的 sha256 前 10 位>`：目录名用 `store.dirSlug`
+（只保留 `[a-z0-9]`、其余折成 `-`、强制小写；与 §10 里 `guard.Slug` 的标题文件名规则不同）。
+identity 取归一化的
 `remote.origin.url`（无 origin 时取主仓库真实路径，Windows 下路径小写）；worktree 归到主仓库，
 因此同一仓库的多个 worktree 共享同一份 project 记忆。
 
@@ -98,7 +100,7 @@ stele find <关键词...> [--scope all] [--limit 8] [--json]   # 截断时 stder
 stele doctor [--scope all] [--json]                # 阻断级问题 exit 1
 stele sync [--scope global] [--remote <url>] [--message M] [--push] [--dry-run] [--json]
 stele clean [--scope all|project|global] [--dry-run] [--json] [--force]   # 清崩溃残留；默认 all
-stele rules install|uninstall [--dry-run] [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
+stele rules install|uninstall [--dry-run] [--agents-file P] [--json]   # 写操作要求 P 是绝对路径；--dry-run 只属 install|uninstall
 stele rules status [--agents-file P] [--json]
 stele skill install|uninstall [--dry-run] [--json]
 stele skill status [--json]
@@ -117,7 +119,8 @@ stele version [--verbose] [--json]
   3 输出失败（磁盘/配额满、写目标只读；不是 SIGPIPE）。`--json` 与文本模式同码。
 - 全部命令支持 `--json`：`ls`/`cat`/`find` 返回数组（空结果是 `[]`，不是 `null`），
   `doctor` 返回 `{ok, issues}` 对象（`ok` 只是给程序看的同一份判断，退出码仍是 1），
-  `clean`/`sync`/`rules`/`skill`/`version` 各返回一个对象；写操作的 JSON 带
+  `clean`/`sync`/`rules`/`skill`/`version` 各返回一个对象；`version` 的 `--verbose`
+  只影响文本模式（多打构建身份），`--json` 两者输出同一份字段。写操作的 JSON 带
   `action`（`add`/`edit`/`rm`），消费方不必靠字段组合去猜是新建还是更新。
 - `--json` 的字段名统一 snake_case（`dry_run`，不是 `dryRun`）；stdout 只放 JSON，
   进度、截断提示、读失败名单一律走 stderr。
@@ -274,8 +277,9 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 `tests/versioning.sh` 端到端验证版本体系（`bump.sh` / `release-notes.sh` / `changelog-audit` /
 `check-release-version.sh` 的三段式版本号、CHANGELOG 与 tag 三方一致）；`scripts/changelog-audit.sh`
-在发版门禁里跑。CI 在 linux、macos、windows 三个平台跑全量测试与 `go vet`，release 工作流在 tag
-上构建 6 平台产物与 `SHA256SUMS`。
+在发版门禁里跑。CI 三平台都跑全量测试（linux 与 macos 带 `-race`，另有 `verify.sh` 与隔离安装验收）；
+`go vet` 在 linux 的 lint job（`make fmt-check vet`）与 windows 的构建 job 上显式跑，
+macos job 不单独跑 vet。release 工作流在 tag 上构建 6 平台产物与 `SHA256SUMS`。
 
 `tests/docker/run.sh` 把上面两套放进 Linux 容器再跑一遍（只读挂载仓库，测试在容器内副本里做）。
 容器补上 macOS/APFS 测不到的语义：`foo.md` 与 `foo.MD` 的 ID 碰撞（case-sensitive 文件系统上真实存在）、
