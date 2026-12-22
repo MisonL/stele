@@ -98,6 +98,35 @@ func trashOriginal(name string) string {
 	return rest
 }
 
+// TrashFor 列出目录里属于某个记忆文件名的改名残留（`<TrashPrefix><name>` 及其 `.N`
+// 变体）。读侧在「记忆不存在」时用它提示：崩溃落在「移走旧文件 → 写新文件」之间时，
+// 这份残留可能就是那条记忆唯一的一份内容，不该让人以为它从来没存在过。
+// 只做只读列举，任何读目录的失败都当作「没有残留」——提示不能把主错误盖掉。
+func (sc *Scope) TrashFor(name string) []string {
+	if name == "" {
+		return nil
+	}
+	des, err := os.ReadDir(sc.Dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, de := range des {
+		if de.IsDir() {
+			continue
+		}
+		candidate := de.Name()
+		if !strings.HasPrefix(candidate, TrashPrefix) {
+			continue
+		}
+		if trashOriginal(candidate) == name {
+			out = append(out, candidate)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // IsDivergedTrash 判断给定的 trash 残留是否「目标还在、但内容不同」（供 doctor 使用）。
 func IsDivergedTrash(dir, name string) bool {
 	if trashTargetMissing(dir, name) {

@@ -203,6 +203,9 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
     残留里是未合并的旧版本——跳过并提示先 `diff` 确认，`doctor` 报 `diverged_trash` 提示级。
   - 读不出残留/目标内容或认不出原名（权限、异常形态）：判不了等不等，按「不确定」处理，
     同样跳过（`--json` 的 `skipped[].reason` 为 `unreadable`）。
+- **读侧不静默**：`cat`/`edit`/`rm` 报「不存在」时，如果这个 id 有 `.stele-trash-*` 残留
+  （孤儿态），消息里点名它并指向 `doctor`/`clean`。提示拼在既有的缺失消息尾部走 stderr，
+  `--json` 的 stdout 结构与退出码都不变——多知道一条线索，不该以破坏契约换。
 - 已知限制：`Read` 回显的文件名取自用户输入而非磁盘真实名（大小写不敏感文件系统上
   `cat FOO` 回显 `FOO` 而真实文件是 `foo`）；危害仅限显示，`doctor` 的 `id_collision`
   检查能发现真正的遮蔽冲突。

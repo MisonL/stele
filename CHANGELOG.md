@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- 「记忆不存在」现在会说清线索：`cat`/`edit`/`rm` 报缺失时，如果这个 id 在目录里有崩溃留下的
+  改名残留（`.stele-trash-<id>.md` 及其 `.N` 变体），提示里点名它并指向 `stele doctor` /
+  `stele clean --force`。孤儿残留可能就是那条记忆唯一的一份内容，不提示的话用户只会看到
+  「不存在」，以为它从来没写过。提示拼在既有缺失消息尾部走 stderr，`--json` 的 stdout 结构与
+  退出码不变（新 `store.Scope.TrashFor` 只做只读列举，读目录失败按「没有残留」处理）。
+
 ### Fixed
 
 - 设计文档与实现对齐，并补上两处原规划遗留：`DESIGN.md` 的 CLI 概览补 `sync`/`clean`/`doctor --json`/

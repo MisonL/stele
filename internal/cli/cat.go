@@ -156,7 +156,8 @@ func (c *ctx) runCat(argv []string) int {
 		}
 		switch len(got) {
 		case 0:
-			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）", displayName(arg), describeScopes(use), listFiles(use)))
+			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）%s", displayName(arg), describeScopes(use), listFiles(use),
+				leftoverHint(use, primaryName(arg))))
 		case 1:
 			hits = append(hits, got[0])
 		default:
@@ -315,6 +316,27 @@ func listFiles(scopes []*store.Scope) string {
 		parts = append(parts, fmt.Sprintf("（另有 %d 个读不动：%s）", len(unreadable), strings.Join(unreadable, ", ")))
 	}
 	return strings.Join(parts, "；")
+}
+
+// leftoverHint 在「记忆不存在」时补一句该 id 的改名残留。崩溃落在「移走旧文件 → 写新
+// 文件」之间时，`.stele-trash-<id>.md` 可能是这条记忆唯一的一份内容；不提示的话用户
+// 只会看到「不存在」，以为它从来没写过。提示走 stderr（拼在既有缺失消息里），
+// 不改退出码，也不碰 stdout/JSON 结构。
+func leftoverHint(scopes []*store.Scope, file string) string {
+	var hits []string
+	for _, sc := range scopes {
+		for _, name := range sc.TrashFor(file) {
+			hits = append(hits, string(sc.Kind)+"/"+displayName(name))
+		}
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	if len(hits) > 2 {
+		hits = append(hits[:2:2], fmt.Sprintf("…共 %d 份", len(hits)))
+	}
+	return fmt.Sprintf("；注意还有它的改名残留 %s，可能是这条记忆唯一的一份内容：stele doctor 看详情，确认后 stele clean --force 处理（默认不删）",
+		strings.Join(hits, ", "))
 }
 
 func describeScopes(scopes []*store.Scope) string {

@@ -457,7 +457,8 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",
 			sc.Kind, displayName(titleExists.File), titleExists.ETag, displayName(idOf(titleExists.File)), titleExists.ETag)
 	case errors.Is(err, store.ErrFileNotExists):
-		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）", shown, sc.Kind, describeScopes(c.allScopes()), listFiles(c.allScopes()))
+		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）%s", shown, sc.Kind, describeScopes(c.allScopes()),
+			listFiles(c.allScopes()), leftoverHint(c.allScopes(), primaryName(id)))
 	case errors.As(err, &etagReq):
 		if etagReq.Current == "" {
 			return c.usage("%s 必须带 --etag", shown)
