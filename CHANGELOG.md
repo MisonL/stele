@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 设计文档与实现对齐，并补上两处原规划遗留：`DESIGN.md` 的 CLI 概览补 `sync`/`clean`/`doctor --json`/
+  `version --verbose`，JSON 返回形状与「退出码是契约（ADR 0005）」写全，§1 修正「见 §5」为「见 §6」、
+  写明五个 harness 的验证状态指向 `docs/HARNESS.md`，§2 补 `repo-id` 组成，§10 修正 slug 规则措辞，
+  §11 补 `tests/versioning.sh` 与 CI 矩阵；新增 ADR 0008 记录 v0.2 的兼容性转向（读旧格式、不承诺
+  布局与 ID）；新增 §12「未决与待验证」，把写入率未实测、agy 未验证、`find --json` 无 total、
+  `rm` 硬删、预发布不支持、Windows 真机未手测等逐条登记。
+
 ## [0.5.8] - 2026-12-21
 
 ### Fixed

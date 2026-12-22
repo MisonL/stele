@@ -12,3 +12,4 @@
 | [0005](0005-exit-codes.md) | 退出码是契约 | 已采纳 |
 | [0006](0006-versioning-and-changelog.md) | 版本号与 CHANGELOG 体系 | 已采纳 |
 | [0007](0007-skill-in-binary.md) | skill 由二进制内嵌、幂等可逆 | 已采纳 |
+| [0008](0008-compatibility-stance.md) | 兼容性定位：读旧格式，不承诺布局与 ID 兼容 | 已采纳 |

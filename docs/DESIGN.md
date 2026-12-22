@@ -7,14 +7,15 @@
 文件就是真相，CLI 只是渲染器。
 
 ```
-stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | stele doctor
+stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | stele doctor | stele sync | stele clean
 ```
 
 ## 1. 目标与非目标
 
 **目标**
 
-- 五个 harness 共用一份记忆：Claude Code、Codex、dsh/dsh-tui、omp、agy。
+- 五个 harness 共用一份记忆：Claude Code、Codex、dsh/dsh-tui、omp、agy
+  （各 harness 的投递方式、真机验证状态与置信度见 `docs/HARNESS.md`；agy 的 skill 支持尚未真机验证）。
 - 安装 = 一个二进制 + 一个 `SKILL.md` + 一段全局规则。零配置文件生成。
   `SKILL.md` 与规则段都随二进制内嵌（ADR 0004、0007），安装链不依赖仓库。
 - 冷启动 < 20ms，单文件二进制，纯标准库，无守护进程、无数据库、无网络。
@@ -23,10 +24,11 @@ stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | 
 
 **非目标**
 
-- 不追求与任何既有工具（SMem、Claude 原生记忆）的存储或 ID 兼容。
+- 不承诺与任何既有工具（SMem、Claude 原生记忆）的存储布局或 ID 兼容；只保留读兼容
+  （`name`/`description` 键别名与未知键原样保留，见 ADR 0008）。
 - 不做向量检索、embedding、自动摘要。
 - 不做自动注入（那是 hook 的活，也是侵入的来源）。
-- 不提供 MCP server（见 §5）。
+- 不提供 MCP server（见 §6）。
 
 ## 2. 存储：没有索引
 
@@ -38,6 +40,10 @@ ${STELE_HOME:-~/.stele}/
     └── <repo-id>/          # 一个仓库一份
         └── <slug>.md
 ```
+
+`repo-id` = `<主仓库目录名 slug>-<identity 的 sha256 前 10 位>`：identity 取归一化的
+`remote.origin.url`（无 origin 时取主仓库真实路径，Windows 下路径小写）；worktree 归到主仓库，
+因此同一仓库的多个 worktree 共享同一份 project 记忆。
 
 **没有 `MEMORY.md`，没有索引文件，没有清单需要维护。** 目录里任何 `*.md` 就是一条记忆；`stele ls` 每次现场渲染。
 
@@ -84,17 +90,19 @@ when: 涉及生产发布或上线交接时触发
 ```
 stele                                     # = stele ls --scope all，并附动作提示
 stele ls   [--scope all|project|global] [--json]
-stele cat  [--scope all] <id>...          # 一次最多 5 个
-stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [正文...]
-stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正文...]
-stele rm   <id> [--scope project] --etag E
-stele find <关键词...> [--scope all] [--limit 8]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
-stele doctor [--scope all]
+stele cat  [--scope all] <id>... [--json]          # 一次最多 5 个
+stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [--json] [正文...]
+stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [--json] [正文...]
+stele rm   <id> [--scope project] --etag E [--json]
+stele find <关键词...> [--scope all] [--limit 8] [--json]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
+stele doctor [--scope all] [--json]                # 阻断级问题 exit 1
+stele sync [--scope global] [--remote <url>] [--message M] [--push] [--dry-run] [--json]
+stele clean [--scope all|project|global] [--dry-run] [--json] [--force]   # 清崩溃残留；默认 all
 stele rules install|uninstall [--dry-run] [--agents-file P] [--json]   # 写操作要求 P 是绝对路径
 stele rules status [--agents-file P] [--json]
 stele skill install|uninstall [--dry-run] [--json]
 stele skill status [--json]
-stele version
+stele version [--verbose] [--json]
 ```
 
 设计要点：
@@ -104,10 +112,17 @@ stele version
 - **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`when` 保持原样；只给 `--when` 则只改触发条件、正文不动。
 - **`rm` 必须带 etag**。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
-- 全部支持 `--json`：`ls`/`cat`/`find` 返回数组，`doctor` 返回对象。退出码与文本模式
-  一致（`doctor --json` 检出阻断问题时也是 1，`ok` 字段只是给程序看的同一份判断）。
-- `--json` 的字段名统一 snake_case（`dry_run`，不是 `dryRun`）；写操作的 JSON 带
+- **退出码是契约**（ADR 0005）：0 成功；1 运行时失败（不存在、etag 不匹配、密钥被拦、
+  `doctor` 发现阻断级问题、读不动的文件导致结果有缺失）；2 用法错误（参数、歧义、非法名）；
+  3 输出失败（磁盘/配额满、写目标只读；不是 SIGPIPE）。`--json` 与文本模式同码。
+- 全部命令支持 `--json`：`ls`/`cat`/`find` 返回数组（空结果是 `[]`，不是 `null`），
+  `doctor` 返回 `{ok, issues}` 对象（`ok` 只是给程序看的同一份判断，退出码仍是 1），
+  `clean`/`sync`/`rules`/`skill`/`version` 各返回一个对象；写操作的 JSON 带
   `action`（`add`/`edit`/`rm`），消费方不必靠字段组合去猜是新建还是更新。
+- `--json` 的字段名统一 snake_case（`dry_run`，不是 `dryRun`）；stdout 只放 JSON，
+  进度、截断提示、读失败名单一律走 stderr。
+- 参数以 `-` 开头时用 `--` 分隔（`stele find -- --push`、`stele add ... -- "正文以 - 开头"`）；
+  `parseFlags` 认 `--` 之后全部当位置参数。
 
 ## 5. 作用域模型：同名即歧义
 
@@ -233,7 +248,8 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 ## 10. id 的两种写法
 
-`add` 用标题生成文件名：非字母数字统一换成 `_`。所以标题「带 空格 标题」落盘为
+`add` 用标题生成文件名：Unicode 字母（含中文）与数字、`_` 保留，其余字符一律换成 `_`，
+去掉首尾的 `_`，最多 48 字符（`guard.Slug`）。所以标题「带 空格 标题」落盘为
 `带_空格_标题.md`，而 `ls` 打印的 id 就是文件名。
 
 用户和模型手里拿到的往往是**标题原文**，不是文件名。两种都要能命中：
@@ -256,6 +272,33 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 （< 65536 字节）、skill 软链、`omp render-system` 的真实系统提示里同时出现规则与技能、
 卸载后主档逐字节还原，并在前后比对真实 `~/.agents/AGENTS.md` 的哈希确认零改动。
 
+`tests/versioning.sh` 端到端验证版本体系（`bump.sh` / `release-notes.sh` / `changelog-audit` /
+`check-release-version.sh` 的三段式版本号、CHANGELOG 与 tag 三方一致）；`scripts/changelog-audit.sh`
+在发版门禁里跑。CI 在 linux、macos、windows 三个平台跑全量测试与 `go vet`，release 工作流在 tag
+上构建 6 平台产物与 `SHA256SUMS`。
+
 `tests/docker/run.sh` 把上面两套放进 Linux 容器再跑一遍（只读挂载仓库，测试在容器内副本里做）。
 容器补上 macOS/APFS 测不到的语义：`foo.md` 与 `foo.MD` 的 ID 碰撞（case-sensitive 文件系统上真实存在）、
 20 路并发 `add`、同标题并发只成功一个、`flock` 行为、权限 600/700、软链文件跳过、孤儿目录报告。
+
+## 12. 未决与待验证
+
+诚实记录「提过但没做」「做了但没验」「故意不做」三类，避免把它们混成「已完成」：
+
+- **写入率/采用率实测（未做）**：ADR 0002 写过「写入率要靠实测，不能假设」，至今没有数据。
+  机制上 stele 不记录调用（无 hook、无守护进程），要测只能在用户侧做一次有观察期的实验
+  （例如对比启用规则段前后 `~/.stele` 新增条目数），或在 harness 会话里取样。当前不自动化，
+  也不做遥测。若要做，先写 ADR。
+- **agy 的 skill 支持（未验证）**：本机未安装 agy，`docs/HARNESS.md` 标为低置信度；
+  规则段靠它自动发现 `AGENTS.md`/`GEMINI.md`，skill 落点未实测。
+- **`find --json` 没有 `total`/`truncated`（取舍）**：数组是既定返回形状，截断信息走 stderr
+  （`还有 N 条匹配未显示`）。要给脚本稳定信号需要新增子命令或可选字段，属兼容性改动，暂不做。
+- **`rm` 是硬删除（取舍）**：只有 etag 保护，没有回收站；删错只能靠 git（`sync`）或备份恢复。
+- **预发布版本不支持（取舍）**：release 工作流第一步拒绝 `v0.6.0-rc.1` 这类 tag；要支持需同时改
+  `bump.sh`/`release-notes.sh`/`check-release-version.sh` 与 `changelog-audit`，见 ADR 0006。
+- **Windows 真机未手测**：CI 跑编译、`go vet` 与全量测试，权限位与软链语义有平台差异
+  （见 §8），但没有人真的在 Windows 上跑完整装机流程。
+- **`sync` 零文件首跑会建一个基线提交**：只为初始化仓库与 `.gitignore`，之后无变更不再提交；
+  是否跳过空提交未定（影响首次 `--push` 的仓库基线）。
+- **`clean` 对 `diverged` 按逐字节比较（取舍）**：内容等价但格式不同（如重新 `add` 后未知键被
+  规范化）也会被判 diverged，默认留下提示级 doctor 项，需 `--force` 收尾。方向保守。
