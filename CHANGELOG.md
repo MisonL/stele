@@ -4,11 +4,13 @@
 
 ### Added
 
-- 「记忆不存在」现在会说清线索：`cat`/`edit`/`rm` 报缺失时，如果这个 id 在目录里有崩溃留下的
-  改名残留（`.stele-trash-<id>.md` 及其 `.N` 变体），提示里点名它并指向 `stele doctor` /
-  `stele clean --force`。孤儿残留可能就是那条记忆唯一的一份内容，不提示的话用户只会看到
-  「不存在」，以为它从来没写过。提示拼在既有缺失消息尾部走 stderr，`--json` 的 stdout 结构与
-  退出码不变（新 `store.Scope.TrashFor` 只做只读列举，读目录失败按「没有残留」处理）。
+- 「记忆不存在」现在会说清线索：`cat`/`edit`/`rm` 报缺失时，如果这个 id 在目录里有**孤儿**
+  改名残留（`.stele-trash-<id>.md` 及其 `.N` 变体，目标文件已不在），提示里点名它并只给安全动作：
+  `stele doctor` 看详情、把它 `mv` 回原文件名（不在这条消息里出现 `clean --force`——那等于教用户
+  删掉唯一副本）。只认孤儿态，目标还在的 diverged 残留不声称「唯一一份」；带作用域前缀的 id
+  （`global/<id>`）同样生效；每个作用域至多点一份，其余计数并指向 `doctor`。提示拼在既有缺失消息
+  尾部走 stderr，`--json` 的 stdout 结构与退出码不变（新 `store.Scope.OrphanTrashFor` 只做只读
+  列举，读目录失败按「没有残留」处理）。
 
 ### Fixed
 

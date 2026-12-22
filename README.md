@@ -89,7 +89,7 @@ stele ls
 | 命令 | 作用 |
 |---|---|
 | `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示 |
-| `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条）；报「不存在」时，如果这个 id 有崩溃留下的改名残留会点名它（`global/.stele-trash-…`），别当成从没写过 |
+| `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条）；报「不存在」时，如果这个 id 有孤儿改名残留（目标已不在）会点名它，并提示先 `mv` 回原名、用 `stele doctor` 看详情，别当成从没写过 |
 | `stele add --title T (--when W \| --no-when)` | 新建；`--when` 是触发条件（「涉及…时」），不需要就显式 `--no-when`；正文接位置参数或 `--stdin` |
 | `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
 | `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼） |

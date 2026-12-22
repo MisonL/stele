@@ -98,11 +98,11 @@ func trashOriginal(name string) string {
 	return rest
 }
 
-// TrashFor 列出目录里属于某个记忆文件名的改名残留（`<TrashPrefix><name>` 及其 `.N`
-// 变体）。读侧在「记忆不存在」时用它提示：崩溃落在「移走旧文件 → 写新文件」之间时，
-// 这份残留可能就是那条记忆唯一的一份内容，不该让人以为它从来没存在过。
-// 只做只读列举，任何读目录的失败都当作「没有残留」——提示不能把主错误盖掉。
-func (sc *Scope) TrashFor(name string) []string {
+// OrphanTrashFor 列出目录里「属于这条记忆、且目标文件已经不在」的改名残留
+// （`<TrashPrefix><name>` 及其 `.N` 变体）。只认孤儿态：目标还在时那条记忆并没有丢，
+// 把残留说成「唯一的一份内容」就是误导（目标还在但内容不同的那类由 doctor/clean 处理）。
+// 读目录失败一律按「没有残留」返回空——读侧提示不能盖掉主错误。
+func (sc *Scope) OrphanTrashFor(name string) []string {
 	if name == "" {
 		return nil
 	}
@@ -119,9 +119,13 @@ func (sc *Scope) TrashFor(name string) []string {
 		if !strings.HasPrefix(candidate, TrashPrefix) {
 			continue
 		}
-		if trashOriginal(candidate) == name {
-			out = append(out, candidate)
+		if trashOriginal(candidate) != name {
+			continue
 		}
+		if !trashTargetMissing(sc.Dir, candidate) {
+			continue
+		}
+		out = append(out, candidate)
 	}
 	sort.Strings(out)
 	return out

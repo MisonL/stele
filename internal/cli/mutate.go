@@ -458,7 +458,7 @@ func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 			sc.Kind, displayName(titleExists.File), titleExists.ETag, displayName(idOf(titleExists.File)), titleExists.ETag)
 	case errors.Is(err, store.ErrFileNotExists):
 		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）%s", shown, sc.Kind, describeScopes(c.allScopes()),
-			listFiles(c.allScopes()), leftoverHint(c.allScopes(), primaryName(id)))
+			listFiles(c.allScopes()), leftoverHint(c.allScopes(), idCandidates(id)))
 	case errors.As(err, &etagReq):
 		if etagReq.Current == "" {
 			return c.usage("%s 必须带 --etag", shown)

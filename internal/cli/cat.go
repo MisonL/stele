@@ -157,7 +157,7 @@ func (c *ctx) runCat(argv []string) int {
 		switch len(got) {
 		case 0:
 			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）%s", displayName(arg), describeScopes(use), listFiles(use),
-				leftoverHint(use, primaryName(arg))))
+				leftoverHint(use, idCandidates(file))))
 		case 1:
 			hits = append(hits, got[0])
 		default:
@@ -318,25 +318,66 @@ func listFiles(scopes []*store.Scope) string {
 	return strings.Join(parts, "；")
 }
 
-// leftoverHint 在「记忆不存在」时补一句该 id 的改名残留。崩溃落在「移走旧文件 → 写新
-// 文件」之间时，`.stele-trash-<id>.md` 可能是这条记忆唯一的一份内容；不提示的话用户
-// 只会看到「不存在」，以为它从来没写过。提示走 stderr（拼在既有缺失消息里），
-// 不改退出码，也不碰 stdout/JSON 结构。
-func leftoverHint(scopes []*store.Scope, file string) string {
+// leftoverHint 在「记忆不存在」时补一句该 id 的孤儿改名残留。崩溃落在「移走旧文件 → 写新
+// 文件」之间时，`.stele-trash-<id>.md` 可能是这条记忆唯一的一份内容；不提示的话用户只会
+// 看到「不存在」，以为它从来没写过。
+//
+// 两条口径要守住：只报孤儿态（目标还在就别谎称「唯一一份」），且**只指 doctor 与 mv**——
+// 在这条消息里教用户 `clean --force` 等于教他把唯一副本删掉。提示拼在既有缺失消息尾部走
+// stderr，不改退出码，也不碰 stdout/JSON 结构。
+func leftoverHint(scopes []*store.Scope, names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
 	var hits []string
+	hidden := 0
 	for _, sc := range scopes {
-		for _, name := range sc.TrashFor(file) {
-			hits = append(hits, string(sc.Kind)+"/"+displayName(name))
+		var found []string
+		for _, name := range names {
+			found = append(found, sc.OrphanTrashFor(name)...)
 		}
+		found = uniqueStrings(found)
+		if len(found) == 0 {
+			continue
+		}
+		// 每个作用域只点一份名，避免把别的线索挤掉；多出来的计数说出来。
+		if len(hits) >= 2 {
+			hidden += len(found)
+			continue
+		}
+		label := string(sc.Kind) + "/" + displayName(found[0])
+		if len(found) > 1 {
+			label += fmt.Sprintf("（等 %d 份）", len(found))
+			hidden += len(found) - 1
+		}
+		hits = append(hits, label)
 	}
 	if len(hits) == 0 {
 		return ""
 	}
-	if len(hits) > 2 {
-		hits = append(hits[:2:2], fmt.Sprintf("…共 %d 份", len(hits)))
+	tail := ""
+	if hidden > 0 {
+		tail = fmt.Sprintf("；另有 %d 份同名残留，详见 stele doctor", hidden)
 	}
-	return fmt.Sprintf("；注意还有它的改名残留 %s，可能是这条记忆唯一的一份内容：stele doctor 看详情，确认后 stele clean --force 处理（默认不删）",
-		strings.Join(hits, ", "))
+	return fmt.Sprintf("；注意这个 id 还有孤儿改名残留 %s：这条记忆很可能只剩这一份内容，先 stele doctor 看详情，要找回就把它 mv 回原文件名%s",
+		strings.Join(hits, "、"), tail)
+}
+
+// uniqueStrings 去重且保持顺序：两个候选名（字面 / 归一）可能命中同一份残留。
+func uniqueStrings(in []string) []string {
+	if len(in) < 2 {
+		return in
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 func describeScopes(scopes []*store.Scope) string {
