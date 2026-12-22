@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -274,6 +275,9 @@ func TestCatHintCountsHiddenResidue(t *testing.T) {
 
 // 残留文件名里的控制字符必须照旧转义：错误信息本身不能成为终端注入的入口。
 func TestCatHintEscapesControlCharsInTrashName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符：这类残留建不出来")
+	}
 	home, _ := setup(t)
 	gdir := filepath.Join(home, "global")
 	if err := os.MkdirAll(gdir, 0o700); err != nil {
