@@ -110,7 +110,17 @@ func openLockFile(path string) (*os.File, error) {
 		_ = syscall.CloseHandle(h)
 		return nil, fmt.Errorf("锁文件 %s 是目录，拒绝打开", path)
 	}
-	return os.NewFile(uintptr(h), path), nil
+	f := os.NewFile(uintptr(h), path)
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开", path, fi.Mode())
+	}
+	return f, nil
 }
 
 // acquireLock 对 <dir>/.stele.lock 加排他锁，拿不到就阻塞。

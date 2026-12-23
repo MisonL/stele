@@ -116,8 +116,8 @@ stele version [--verbose] [--json]
 - **每个写入都能 `--dry-run`**（CONTRIBUTING 红线）：`add`/`edit`/`rm` 的 `--dry-run` 与真跑共用
   同一套校验顺序（建目录/取锁前置 → 软链 → etag → 合并/撞名 → 密钥扫描 → 落盘目录/替换障碍），
   只算不写：不建目录、不取锁、不收紧权限、不改名、不删文件；输出报告将写入/改名/删除的文件名、
-  etag 与 `renamed`。目录/锁权限预检只看 POSIX 权限位（仅非 Windows、非 root 可信），并拒绝软链
-  锁文件；**ACL 拒绝、只读卷、Windows ACL/文件占用，以及预检与真跑之间的并发变化无法在不尝试
+  etag 与 `renamed`。目录/锁权限预检只看 POSIX 权限位（仅非 Windows、非 root 可信），并拒绝软链或
+  非普通文件锁文件；**ACL 拒绝、只读卷、Windows ACL/文件占用，以及预检与真跑之间的并发变化无法在不尝试
   写入的前提下确认**。这些情况 dry-run 可能报「将写入/将删除」而真跑失败（真跑仍会如实 exit 1，
   不会假报成功）。`--json` 始终带 `dry_run` 布尔字段。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。

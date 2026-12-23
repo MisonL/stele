@@ -3,6 +3,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -45,9 +46,23 @@ func (l *fileLock) release() {
 	l.f = nil
 }
 
-// openLockFile 以不跟随软链的方式打开（必要时创建）锁文件。
+// openLockFile 以不跟随软链、只接受普通文件的方式打开（必要时创建）锁文件。
 // O_NOFOLLOW 让「最后一段是软链」在 open 时由内核直接拒绝（ELOOP），
-// 既不会顺着悬空软链在目录外创建目标文件，也没有先 Lstat 再 open 的 TOCTOU 窗口。
+// 既不会顺着悬空软链在目录外创建目标文件，也没有先 Lstat 再 open 的 TOCTOU 窗口；
+// open 后再用 fstat 核对类型，FIFO/设备/目录等非普通文件一律拒绝。
 func openLockFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开", path, fi.Mode())
+	}
+	return f, nil
 }
