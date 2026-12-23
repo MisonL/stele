@@ -26,9 +26,9 @@ stele ls
 |---|---|
 | 看有什么 | `stele ls` |
 | 读一条（顺带拿 etag） | `stele cat <id> [id...]` |
-| 新建 | `stele add --title "标题" --when "涉及…时" "正文"` |
+| 新建 | `stele add --title "标题" --when "涉及…时" "正文"`（拿不准先加 `--dry-run` 预演） |
 | 更新 | `stele cat <id>` 取 etag → `stele edit <id> --etag <e> "新正文"`（唯一作用域时自动定位） |
-| 删除 | `stele rm <id> --etag <e>` |
+| 删除 | `stele rm <id> --etag <e>`（先 `--dry-run` 确认作用域与目标） |
 | 检索 | `stele find <关键词>` |
 | 体检 | `stele doctor`（只读，不改文件） |
 | 清残留 | `stele clean`（doctor 报 `unfinished_write` / `unfinished_rename` 时用；`orphan_trash`/`diverged_trash` 默认不删——前者可能是唯一副本（先 `mv` 回去确认），后者可能是未合并的旧版本（先 `diff` 确认），确认不要了再加 `--force`） |
@@ -39,6 +39,7 @@ stele ls
 2. **多行正文用 `--stdin`**。位置参数会按空格拼成一行。
 3. **改/删之前必须读过正文**。忘了带 etag 时错误里会给当前值，但**先 `cat` 确认正文没被别人改过再重试**——etag 保护的前提是你看过它。
 4. **同名跨作用域**。`cat` 会报歧义并列出两条；改或删必须带作用域：`stele edit global/<id> --etag <e>`。
+5. **`add`/`edit`/`rm` 都支持 `--dry-run`**：只校验并报告将写入/改名/删除的文件与 etag，不建目录、不取锁、不改文件；返回 `dry_run: true`，校验或权限失败照样报错（exit 1）。
 
 ## 文件长什么样
 

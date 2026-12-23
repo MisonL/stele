@@ -62,6 +62,10 @@ func retryable(err error) bool {
 		errors.Is(err, errSharingViolation)
 }
 
+// ReplaceBlockedReason 报告目标是否存在重试也没用的替换障碍（目录或只读属性），
+// 供写入的 dry-run 预检复用。没有障碍时返回空串。
+func ReplaceBlockedReason(path string) string { return permanentTarget(path) }
+
 // permanentTarget 报告目标是「重试也没用」的形态，返回可读的原因；不是就返回空。
 //
 // 两种：带 FILE_ATTRIBUTE_READONLY（MoveFileEx 必然返回 ERROR_ACCESS_DENIED），

@@ -23,10 +23,10 @@ func (c *ctx) printHelp() {
   stele ls   [--scope all|project|global] [--json]
   stele cat  [--scope all] <id>... [--json]            一次最多 5 条
   stele add  --title <标题> [--when <触发条件> | --no-when]
-           [--scope project] [--stdin] [--json] [正文...]
+           [--scope project] [--stdin] [--dry-run] [--json] [正文...]
   stele edit <id> [--scope project] --etag <etag>
-           [--title <标题>] [--when <场景>] [--stdin] [--json] [正文...]
-  stele rm   <id> [--scope project] --etag <etag> [--json]
+           [--title <标题>] [--when <场景>] [--stdin] [--dry-run] [--json] [正文...]
+  stele rm   <id> [--scope project] --etag <etag> [--dry-run] [--json]
   stele find <关键词...> [--scope all] [--limit 8] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--scope global] [--remote <url>] [--message <说明>] [--push] [--dry-run] [--json]
@@ -53,6 +53,8 @@ func (c *ctx) printHelp() {
   add 撞名会报错并给出当前 etag，改用 stele edit 更新，绝不覆盖。
   edit / rm 必须带 --etag：etag 缺失时错误信息会直接给出当前 etag。
   edit 未给的 --title / --when 继承原值，未给正文则正文不变。
+  add / edit / rm 都支持 --dry-run：只校验并报告将写入/改名/删除的文件与 etag，
+  不建目录、不取锁、不改文件；校验失败与权限不足照样报错（exit 1）。
   id 可带作用域前缀：project/<id> 或 global/<id>（跨作用域同名时必须显式）。
   多行正文用 --stdin（位置参数会按空格拼成一行）。
 
