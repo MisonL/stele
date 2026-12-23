@@ -866,3 +866,38 @@ func TestDryRunRejectsSymlinkWithoutCreatingLock(t *testing.T) {
 		t.Fatalf("dry-run 拒绝软链时不该建锁文件: %v", err)
 	}
 }
+
+// dry-run 与真跑都拒绝软链锁文件；dry-run 不碰目录外目标。
+func TestDryRunRejectsSymlinkLock(t *testing.T) {
+	sc := newTestScope(t)
+	added, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(sc.Dir, lockFileName)
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, lockPath); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	if _, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b", DryRun: true}); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Add 应失败")
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "新", SetBody: true, DryRun: true}); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Edit 应失败")
+	}
+	if _, err := sc.Remove(added.File, added.ETag, true); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Remove 应失败")
+	}
+	if _, err := sc.Add(AddRequest{Title: "真跑", When: "w", Body: "b"}); err == nil {
+		t.Fatal("锁文件是软链时真跑 Add 也应失败")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Fatalf("目录外文件被动了: %v %q", err, data)
+	}
+}

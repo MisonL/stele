@@ -211,8 +211,8 @@ func TestProjectScopeRequiresRepo(t *testing.T) {
 	if !strings.Contains(out, filepath.Join(os.Getenv("STELE_HOME"), "global")) {
 		t.Fatalf("缺少 global 作用域头部:\n%s", out)
 	}
-	if !strings.Contains(out, "stele add") {
-		t.Fatalf("无参数应附可用动作提示:\n%s", out)
+	if !strings.Contains(out, "stele add") || !strings.Contains(out, "--dry-run") {
+		t.Fatalf("无参数应附可用动作提示（含 --dry-run）:\n%s", out)
 	}
 }
 

@@ -11,6 +11,12 @@
   文本用「将写入/将更新/将重命名/将删除 …（dry-run，未写入/未删除）」表述。共享的权限
   预检抽到 `internal/perm`，`rules` 与写入 dry-run 共用同一套判断。
 
+### Security
+
+- 锁文件 `.stele.lock` 改为不跟随软链打开：unix 用 `O_NOFOLLOW`、Windows 用
+  `FILE_FLAG_OPEN_REPARSE_POINT` 并核对句柄属性，`--dry-run` 预检同样用 `Lstat` 拒绝
+  非普通文件，避免悬空软链把锁文件建到记忆目录外。
+
 ## [0.5.9] - 2026-12-23
 
 ### Added

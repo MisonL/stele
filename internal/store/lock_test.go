@@ -148,3 +148,37 @@ func TestLockHelperProcess(t *testing.T) {
 	}
 	l.release()
 }
+
+// 锁文件是软链时必须拒绝加锁：跟过去会锁住目录外的文件；
+// 悬空软链更不能顺着它把目标文件创建到目录外。
+func TestLockRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, lockFileName)); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	if lock, err := acquireLock(dir); err == nil {
+		lock.release()
+		t.Fatal("锁文件是软链时不该加锁成功")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Fatalf("目录外文件被动了: %v %q", err, data)
+	}
+
+	// 悬空软链：拒绝，而且不能创建软链指向的目标。
+	dir2 := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "created-by-lock")
+	if err := os.Symlink(missing, filepath.Join(dir2, lockFileName)); err != nil {
+		t.Skipf("当前环境不能建悬空软链: %v", err)
+	}
+	if lock, err := acquireLock(dir2); err == nil {
+		lock.release()
+		t.Fatal("悬空软链锁文件不该加锁成功")
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatalf("悬空软链的目标不该被创建: %v", err)
+	}
+}

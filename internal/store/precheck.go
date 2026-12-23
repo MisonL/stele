@@ -65,7 +65,9 @@ func (sc *Scope) precheckEditRemoveDryRun() error {
 // 否则取锁发生在收紧之前，缺锁文件时要求目录当前就可写。
 func (sc *Scope) precheckLockDryRun(tightenBefore bool) error {
 	lockPath := filepath.Join(sc.Dir, lockFileName)
-	lfi, err := os.Stat(lockPath)
+	// Lstat：锁文件是软链（哪怕指向常规文件）也拒绝，与 acquireLock 的
+	// no-follow 打开保持一致。
+	lfi, err := os.Lstat(lockPath)
 	switch {
 	case err == nil:
 		if !lfi.Mode().IsRegular() {

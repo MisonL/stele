@@ -12,6 +12,7 @@ func (c *ctx) printActions() {
   stele rm <id> --etag <e>            删除一条记忆
   stele find <关键词>                  检索记忆
   stele doctor                        只读体检，不改任何文件
+  add / edit / rm 加 --dry-run         只预演将写入/改名/删除的文件与 etag，不动磁盘
 `)
 }
 
