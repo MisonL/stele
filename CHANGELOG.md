@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `add` / `edit` / `rm` 支持 `--dry-run`：按真跑的校验顺序预演并报告将写入/改名/删除的
+  文件、etag 与 `renamed`/`deleted`，但不建目录、不取锁、不收紧权限、不改名、不删文件。
+  撞名、密钥扫描、etag 缺失/不匹配、非法标题、软链与不可写目录/锁文件照样报错
+  （退出码与真跑一致，失败时不留下任何目录或锁）；`--json` 始终带 `dry_run` 布尔字段，
+  文本用「将写入/将更新/将重命名/将删除 …（dry-run，未写入/未删除）」表述。共享的权限
+  预检抽到 `internal/perm`，`rules` 与写入 dry-run 共用同一套判断。
+
+### Security
+
+- 锁文件 `.stele.lock` 改为不跟随软链打开：unix 用 `O_NOFOLLOW`、Windows 用
+  `FILE_FLAG_OPEN_REPARSE_POINT` 并核对句柄属性，`--dry-run` 预检同样用 `Lstat` 拒绝
+  非普通文件（软链、FIFO、设备、目录）；真跑与预检都不再接受非普通锁文件，避免悬空软链把锁文件建到记忆目录外。
+
 ## [0.5.9] - 2026-12-23
 
 ### Added

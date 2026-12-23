@@ -206,13 +206,13 @@ func TestRemoveNeedsETag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sc.Remove(res.File, ""); !errors.Is(err, ErrETagRequired) {
+	if _, err := sc.Remove(res.File, "", false); !errors.Is(err, ErrETagRequired) {
 		t.Fatalf("err = %v, want ErrETagRequired", err)
 	}
-	if _, err := sc.Remove(res.File, "deadbeef0000"); !errors.Is(err, ErrETagMismatch) {
+	if _, err := sc.Remove(res.File, "deadbeef0000", false); !errors.Is(err, ErrETagMismatch) {
 		t.Fatalf("err = %v, want ErrETagMismatch", err)
 	}
-	if _, err := sc.Remove(res.File, res.ETag); err != nil {
+	if _, err := sc.Remove(res.File, res.ETag, false); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	if _, err := os.Stat(sc.FilePath(res.File)); !errors.Is(err, os.ErrNotExist) {
@@ -417,7 +417,7 @@ func TestEditAndRemoveRejectSymlinkedFile(t *testing.T) {
 		sc := scopeWithSymlink(t)
 		// etag 用目录外文件内容的真实 etag：没有软链检查的话，Remove 会「成功」
 		// （把软链本身删掉），这条断言就分得出有没有检查。
-		if _, err := sc.Remove("link.md", ETag(outsideData)); err == nil {
+		if _, err := sc.Remove("link.md", ETag(outsideData), false); err == nil {
 			t.Fatal("Remove：目标是软链时必须拒绝")
 		} else if !strings.Contains(err.Error(), "软链") {
 			t.Fatalf("Remove 的错误应说明是软链: %v", err)
@@ -551,5 +551,353 @@ func TestTrashOriginalNaming(t *testing.T) {
 		if got := trashOriginal(in); got != want {
 			t.Errorf("trashOriginal(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// dry-run 新建：给出与真跑相同的文件名与 etag，但不建目录、不建锁、不落盘。
+func TestAddDryRunPreviewsWithoutWriting(t *testing.T) {
+	root := t.TempDir()
+	sc := New(root, root).GlobalScope()
+	res, err := sc.Add(AddRequest{Title: "预览", When: "触发", Body: "正文", DryRun: true})
+	if err != nil {
+		t.Fatalf("dry-run Add: %v", err)
+	}
+	if res.File != "预览.md" || len(res.ETag) != 12 || res.Renamed {
+		t.Fatalf("预览结果不对: %+v", res)
+	}
+	if _, err := os.Stat(sc.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 不该建目录: %v", err)
+	}
+	// 再真跑一次：文件名与 etag 必须与预览一致。
+	real, err := sc.Add(AddRequest{Title: "预览", When: "触发", Body: "正文"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real.File != res.File || real.ETag != res.ETag {
+		t.Fatalf("预览 %+v 与真跑 %+v 不一致", res, real)
+	}
+}
+
+// dry-run 新建必须跑同样的校验：撞名、密钥、空标题都照样失败，且不改磁盘。
+func TestAddDryRunRunsSameValidation(t *testing.T) {
+	sc := newTestScope(t)
+	first, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Add(AddRequest{Title: "发版审批", When: "触发", Body: "其它正文", DryRun: true}); !errors.Is(err, ErrTitleExists) {
+		t.Fatalf("撞名应报 ErrTitleExists: %v", err)
+	}
+	if _, err := sc.Add(AddRequest{Title: "泄漏", When: "触发", Body: "token: ghp_0123456789abcdefghijklmnopqrstuvwx", DryRun: true}); !errors.Is(err, ErrSecret) {
+		t.Fatalf("密钥应报 ErrSecret: %v", err)
+	}
+	if _, err := sc.Add(AddRequest{Body: "无标题", DryRun: true}); !errors.Is(err, ErrTitleRequired) {
+		t.Fatalf("空标题应报 ErrTitleRequired: %v", err)
+	}
+	entries, err := sc.List()
+	if err != nil || len(entries) != 1 || entries[0].File != first.File {
+		t.Fatalf("dry-run 不该多出文件: %v %+v", err, entries)
+	}
+	lockPath := filepath.Join(sc.Dir, lockFileName)
+	_ = os.Remove(lockPath) // 真跑 add 会留下锁文件；先清掉看 dry-run 会不会重建它
+	if _, err := sc.Add(AddRequest{Title: "另一条", When: "触发", Body: "正文", DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 不该建锁文件: %v", err)
+	}
+}
+
+// dry-run 编辑：正文/标题/改名预览与真跑一致，且不改原文件、不建锁。
+func TestEditDryRunPreviewsWithoutWriting(t *testing.T) {
+	sc := newTestScope(t)
+	added, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(sc.FilePath(added.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(sc.Dir, lockFileName))
+
+	// 只改正文
+	editRes, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "预览后的正文", SetBody: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("dry-run Edit: %v", err)
+	}
+	if editRes.Renamed || editRes.File != added.File || editRes.ETag == added.ETag {
+		t.Fatalf("正文预览结果不对: %+v", editRes)
+	}
+	after, err := os.ReadFile(sc.FilePath(added.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("dry-run 改动了原文件")
+	}
+	if _, err := os.Stat(filepath.Join(sc.Dir, lockFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 不该建锁文件: %v", err)
+	}
+
+	// 改标题：预览改名，但不改目录
+	renameRes, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Title: "新标题", SetTitle: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("dry-run 改名: %v", err)
+	}
+	if !renameRes.Renamed || renameRes.File != "新标题.md" {
+		t.Fatalf("改名预览不对: %+v", renameRes)
+	}
+	if _, err := os.Stat(sc.FilePath("新标题.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 不该生成新文件: %v", err)
+	}
+
+	// 真跑改名后 etag 应与预览一致。
+	real, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Title: "新标题", SetTitle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real.File != renameRes.File || real.ETag != renameRes.ETag || !real.Renamed {
+		t.Fatalf("预览 %+v 与真跑 %+v 不一致", renameRes, real)
+	}
+}
+
+// dry-run 编辑同样拦截 etag 缺失/不匹配、缺失文件、密钥、非法标题与软链。
+func TestEditDryRunRunsSameValidation(t *testing.T) {
+	sc := newTestScope(t)
+	added, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, Body: "x", SetBody: true, DryRun: true}); !errors.Is(err, ErrETagRequired) {
+		t.Fatalf("缺 etag 应报 ErrETagRequired: %v", err)
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, ETag: "deadbeef0000", Body: "x", SetBody: true, DryRun: true}); !errors.Is(err, ErrETagMismatch) {
+		t.Fatalf("etag 不匹配应报 ErrETagMismatch: %v", err)
+	}
+	if _, err := sc.Edit(EditRequest{File: "nope.md", ETag: "aaaaaaaaaaaa", Body: "x", SetBody: true, DryRun: true}); !errors.Is(err, ErrFileNotExists) {
+		t.Fatalf("缺失文件应报 ErrFileNotExists: %v", err)
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "token: ghp_0123456789abcdefghijklmnopqrstuvwx", SetBody: true, DryRun: true}); !errors.Is(err, ErrSecret) {
+		t.Fatalf("密钥应报 ErrSecret: %v", err)
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Title: "NUL", SetTitle: true, DryRun: true}); !errors.Is(err, ErrInvalidTitle) {
+		t.Fatalf("非法标题应报 ErrInvalidTitle: %v", err)
+	}
+}
+
+// dry-run 删除：校验 etag 与软链，文件保持不变。
+func TestRemoveDryRunPreviewsWithoutDeleting(t *testing.T) {
+	sc := newTestScope(t)
+	added, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(sc.Dir, lockFileName))
+	res, err := sc.Remove(added.File, added.ETag, true)
+	if err != nil {
+		t.Fatalf("dry-run Remove: %v", err)
+	}
+	if res.File != added.File || res.ETag != added.ETag {
+		t.Fatalf("删除预览结果不对: %+v", res)
+	}
+	if _, err := os.Stat(sc.FilePath(added.File)); err != nil {
+		t.Fatalf("dry-run 不该删文件: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sc.Dir, lockFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 不该建锁文件: %v", err)
+	}
+	if _, err := sc.Remove(added.File, "", true); !errors.Is(err, ErrETagRequired) {
+		t.Fatalf("缺 etag 应报 ErrETagRequired: %v", err)
+	}
+	if _, err := sc.Remove(added.File, "deadbeef0000", true); !errors.Is(err, ErrETagMismatch) {
+		t.Fatalf("etag 不匹配应报 ErrETagMismatch: %v", err)
+	}
+	if _, err := sc.Remove("nope.md", "aaaaaaaaaaaa", true); !errors.Is(err, ErrFileNotExists) {
+		t.Fatalf("缺失文件应报 ErrFileNotExists: %v", err)
+	}
+}
+
+// dry-run 在写不进去的路径上必须报错而不是「将写入」：目录/祖先不可写、锁文件不可读写。
+func TestDryRunRejectsUnwritablePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 权限模型不同")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受权限位约束")
+	}
+	chmod := func(t *testing.T, dir string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+
+	t.Run("add：新建目录的父目录不可写", func(t *testing.T) {
+		root := t.TempDir()
+		home := filepath.Join(root, "home")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		chmod(t, home, 0o500)
+		sc := New(home, root).GlobalScope()
+		if _, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b", DryRun: true}); err == nil {
+			t.Fatal("父目录不可写时 dry-run Add 应失败，不能假报可写")
+		}
+	})
+
+	t.Run("add：锁文件不可读写", func(t *testing.T) {
+		sc := newTestScope(t)
+		if err := sc.Ensure(); err != nil {
+			t.Fatal(err)
+		}
+		// 自己是 owner 时 Ensure 会把目录收紧到 0700，真跑能写；这里验的是
+		// 已有锁文件不可读写时（O_RDWR 打不开），dry-run 必须同样拒绝。
+		lockPath := filepath.Join(sc.Dir, lockFileName)
+		if err := os.WriteFile(lockPath, []byte{}, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b", DryRun: true}); err == nil {
+			t.Fatal("已有锁不可读写时 dry-run Add 应失败")
+		}
+	})
+
+	t.Run("edit/rm：缺锁且目录不可写", func(t *testing.T) {
+		sc := newTestScope(t)
+		added, err := sc.Add(sampleAdd())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(sc.Dir, lockFileName))
+		chmod(t, sc.Dir, 0o500)
+		if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "新", SetBody: true, DryRun: true}); err == nil {
+			t.Fatal("目录不可写又缺锁文件时 dry-run Edit 应失败")
+		}
+		if _, err := sc.Remove(added.File, added.ETag, true); err == nil {
+			t.Fatal("目录不可写又缺锁文件时 dry-run Remove 应失败")
+		}
+	})
+}
+
+// 自己的目录现在是 0500 时，真跑会先收紧到 0700 再写，dry-run 不能因此误报不可写；
+// 但 dry-run 自己不能改目录权限，也不能建锁。
+func TestDryRunMirrorsTightenDirBehavior(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("依赖 POSIX 权限位且非 root")
+	}
+	t.Run("add 在自有的 0500 目录", func(t *testing.T) {
+		sc := newTestScope(t)
+		if err := sc.Ensure(); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(sc.Dir, lockFileName))
+		if err := os.Chmod(sc.Dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sc.Dir, 0o700) })
+		res, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b", DryRun: true})
+		if err != nil {
+			t.Fatalf("自有 0500 目录 dry-run Add 应成功（真跑会收紧权限）: %v", err)
+		}
+		fi, err := os.Stat(sc.Dir)
+		if err != nil || fi.Mode().Perm() != 0o500 {
+			t.Fatalf("dry-run 不该改目录权限: %v %v", err, fi.Mode().Perm())
+		}
+		if _, err := os.Stat(filepath.Join(sc.Dir, lockFileName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("dry-run 不该建锁文件: %v", err)
+		}
+		// 真跑应产出与预览一致的 etag（并顺手把目录收紧到 0700）。
+		real, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if real.ETag != res.ETag {
+			t.Fatalf("预览 etag %s 与真跑 %s 不一致", res.ETag, real.ETag)
+		}
+	})
+
+	t.Run("edit/rm 在自有的 0500 目录且有可写锁", func(t *testing.T) {
+		sc := newTestScope(t)
+		added, err := sc.Add(sampleAdd())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 真跑 Add 已建出 0600 锁文件；把目录改成 0500 后 edit/rm 取锁仍可打开。
+		if err := os.Chmod(sc.Dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sc.Dir, 0o700) })
+		if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "新", SetBody: true, DryRun: true}); err != nil {
+			t.Fatalf("dry-run Edit 应成功: %v", err)
+		}
+		if _, err := sc.Remove(added.File, added.ETag, true); err != nil {
+			t.Fatalf("dry-run Remove 应成功: %v", err)
+		}
+		if fi, err := os.Stat(sc.Dir); err != nil || fi.Mode().Perm() != 0o500 {
+			t.Fatalf("dry-run 不该改目录权限: %v %v", err, fi.Mode().Perm())
+		}
+		if _, err := os.Stat(sc.FilePath(added.File)); err != nil {
+			t.Fatalf("dry-run 不该动文件: %v", err)
+		}
+	})
+}
+
+// dry-run 同样按真实顺序拒绝软链目标，且拒绝时不创建锁文件。
+func TestDryRunRejectsSymlinkWithoutCreatingLock(t *testing.T) {
+	sc := newTestScope(t)
+	if err := sc.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("---\ntitle: 外部\nwhen: x\n---\n\n外部内容\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sc.Dir, "link.md")); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	if _, err := sc.Edit(EditRequest{File: "link.md", ETag: "x", Body: "y", SetBody: true, DryRun: true}); err == nil || !strings.Contains(err.Error(), "软链") {
+		t.Fatalf("dry-run Edit 应拒绝软链: %v", err)
+	}
+	if _, err := sc.Remove("link.md", ETag([]byte("---\ntitle: 外部\nwhen: x\n---\n\n外部内容\n")), true); err == nil || !strings.Contains(err.Error(), "软链") {
+		t.Fatalf("dry-run Remove 应拒绝软链: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sc.Dir, lockFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry-run 拒绝软链时不该建锁文件: %v", err)
+	}
+}
+
+// dry-run 与真跑都拒绝软链锁文件；dry-run 不碰目录外目标。
+func TestDryRunRejectsSymlinkLock(t *testing.T) {
+	sc := newTestScope(t)
+	added, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(sc.Dir, lockFileName)
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, lockPath); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	if _, err := sc.Add(AddRequest{Title: "预览", When: "w", Body: "b", DryRun: true}); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Add 应失败")
+	}
+	if _, err := sc.Edit(EditRequest{File: added.File, ETag: added.ETag, Body: "新", SetBody: true, DryRun: true}); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Edit 应失败")
+	}
+	if _, err := sc.Remove(added.File, added.ETag, true); err == nil {
+		t.Fatal("锁文件是软链时 dry-run Remove 应失败")
+	}
+	if _, err := sc.Add(AddRequest{Title: "真跑", When: "w", Body: "b"}); err == nil {
+		t.Fatal("锁文件是软链时真跑 Add 也应失败")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Fatalf("目录外文件被动了: %v %q", err, data)
 	}
 }

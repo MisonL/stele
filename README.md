@@ -90,9 +90,9 @@ stele ls
 |---|---|
 | `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示 |
 | `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条）；报「不存在」时，如果这个 id 有孤儿改名残留（目标已不在）会点名它，并提示先 `mv` 回原名、用 `stele doctor` 看详情，别当成从没写过 |
-| `stele add --title T (--when W \| --no-when)` | 新建；`--when` 是触发条件（「涉及…时」），不需要就显式 `--no-when`；正文接位置参数或 `--stdin` |
-| `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
-| `stele rm <id> --etag E` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼） |
+| `stele add --title T (--when W \| --no-when) [--dry-run]` | 新建；`--when` 是触发条件（「涉及…时」），不需要就显式 `--no-when`；正文接位置参数或 `--stdin`；`--dry-run` 只校验并报告将写入的文件与 etag，不建目录、不落盘（校验失败照样 exit 1） |
+| `stele edit <id> --etag E [--dry-run]` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位；`--dry-run` 预演更新或改名（报告新文件名与 etag），不改文件 |
+| `stele rm <id> --etag E [--dry-run]` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼）；`--dry-run` 只校验 etag 与权限并报告将删除的文件，不删文件 |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分）；默认最多 8 条，`--limit N` 改上限，被截断时 stderr 说明还剩几条；查询词以 `-` 开头时用 `--` 分隔（`stele find -- --push`），`add`/`edit` 的正文同理 |
 | `stele doctor` | 只读体检。**阻断（exit 1）**：缺标题、超过 32KB、命中密钥、保留名、id 撞车、改名/原子写残留、改名中断且目标已丢失的残留（`orphan_trash`，可能是唯一副本）；**提示级（不影响退出码）**：缺 when、偏大（8KB 起）、文件名不规范、when 不像触发条件、跨作用域同名、孤儿目录、读不动的文件与目录、目录权限过宽、目标还在但残留内容与它不同的改名残留（`diverged_trash`，可能是未合并的旧版本） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |

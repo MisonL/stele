@@ -93,9 +93,9 @@ when: 涉及生产发布或上线交接时触发
 stele                                     # = stele ls --scope all，并附动作提示
 stele ls   [--scope all|project|global] [--json]
 stele cat  [--scope all] <id>... [--json]          # 一次最多 5 个
-stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [--json] [正文...]
-stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [--json] [正文...]
-stele rm   <id> [--scope project] --etag E [--json]
+stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [--dry-run] [--json] [正文...]
+stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [--dry-run] [--json] [正文...]
+stele rm   <id> [--scope project] --etag E [--dry-run] [--json]
 stele find <关键词...> [--scope all] [--limit 8] [--json]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
 stele doctor [--scope all] [--json]                # 阻断级问题 exit 1
 stele sync [--scope global] [--remote <url>] [--message M] [--push] [--dry-run] [--json]
@@ -113,6 +113,13 @@ stele version [--verbose] [--json]
 - **`add` 撞名直接报错**，提示改用 `stele edit`（附当前 etag），绝不静默覆盖。
 - **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`when` 保持原样；只给 `--when` 则只改触发条件、正文不动。
 - **`rm` 必须带 etag**。
+- **每个写入都能 `--dry-run`**（CONTRIBUTING 红线）：`add`/`edit`/`rm` 的 `--dry-run` 与真跑共用
+  同一套校验顺序（建目录/取锁前置 → 软链 → etag → 合并/撞名 → 密钥扫描 → 落盘目录/替换障碍），
+  只算不写：不建目录、不取锁、不收紧权限、不改名、不删文件；输出报告将写入/改名/删除的文件名、
+  etag 与 `renamed`。目录/锁权限预检只看 POSIX 权限位（仅非 Windows、非 root 可信），并拒绝软链或
+  非普通文件锁文件；**ACL 拒绝、只读卷、Windows ACL/文件占用，以及预检与真跑之间的并发变化无法在不尝试
+  写入的前提下确认**。这些情况 dry-run 可能报「将写入/将删除」而真跑失败（真跑仍会如实 exit 1，
+  不会假报成功）。`--json` 始终带 `dry_run` 布尔字段。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
 - **退出码是契约**（ADR 0005）：0 成功；1 运行时失败（不存在、etag 不匹配、密钥被拦、
   `doctor` 发现阻断级问题、读不动的文件导致结果有缺失）；2 用法错误（参数、歧义、非法名）；
@@ -121,7 +128,7 @@ stele version [--verbose] [--json]
   `doctor` 返回 `{ok, issues}` 对象（`ok` 只是给程序看的同一份判断，退出码仍是 1），
   `clean`/`sync`/`rules`/`skill`/`version` 各返回一个对象；`version` 的 `--verbose`
   只影响文本模式（多打构建身份），`--json` 两者输出同一份字段。写操作的 JSON 带
-  `action`（`add`/`edit`/`rm`），消费方不必靠字段组合去猜是新建还是更新。
+  `action`（`add`/`edit`/`rm`）与 `dry_run`，消费方不必靠字段组合去猜是新建还是更新。
 - `--json` 的字段名统一 snake_case（`dry_run`，不是 `dryRun`）；stdout 只放 JSON，
   进度、截断提示、读失败名单一律走 stderr。
 - 参数以 `-` 开头时用 `--` 分隔（`stele find -- --push`、`stele add ... -- "正文以 - 开头"`）；

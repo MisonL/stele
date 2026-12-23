@@ -850,52 +850,6 @@ func TestWritePreservingDoesNotWrap(t *testing.T) {
 	}
 }
 
-// permAllowsWrite 要按「当前身份 vs 目录属主/属组」挑位：只看 owner 位会把别人
-// 拥有的 0755 目录（/usr/local、/etc）判成可写。纯函数，任何平台都能测。
-func TestPermAllowsWritePicksRightBits(t *testing.T) {
-	cases := []struct {
-		name    string
-		perm    os.FileMode
-		isOwner bool
-		member  bool
-		want    bool
-	}{
-		{"属主 0755 可写", 0o755, true, true, true},
-		{"属主 0555 不可写", 0o555, true, true, false},
-		{"非属主 0755 不可写（别人拥有的 /usr/local 就是这种）", 0o755, false, true, false},
-		{"属组 0775 可写", 0o775, false, true, true},
-		{"属组 0755 不可写", 0o755, false, true, false},
-		{"其它 0777 可写", 0o777, false, false, true},
-		{"其它 0700 不可写", 0o700, false, false, false},
-	}
-	for _, tc := range cases {
-		if got := permAllowsWrite(tc.perm, tc.isOwner, tc.member); got != tc.want {
-			t.Errorf("%s: permAllowsWrite(%04o, %v, %v) = %v，want %v",
-				tc.name, tc.perm, tc.isOwner, tc.member, got, tc.want)
-		}
-	}
-}
-
-// writableByMode 只在权限位可信时给结论：Windows 的 POSIX 位是合成的、root 无视
-// 模式位——这两种情况一律当作「可写」，真的写不写得了由写的那一步报错。
-func TestWritableByModeOnlyTrustsRealModeBits(t *testing.T) {
-	dir := t.TempDir()
-	ro := filepath.Join(dir, "ro")
-	if err := os.MkdirAll(ro, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
-	fi, err := os.Stat(ro)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := writableByMode(fi)
-	want := runtime.GOOS == "windows" || os.Geteuid() == 0
-	if got != want {
-		t.Fatalf("writableByMode(%04o) = %v，want %v（只有非 Windows 非 root 才看模式位）", fi.Mode().Perm(), got, want)
-	}
-}
-
 // 目录不存在、且最近的上级目录不可写：dry-run 不能报「将创建目录」并 exit 0，
 // 真跑会 mkdir 失败。
 func TestApplyDryRunRejectsUnwritableAncestor(t *testing.T) {

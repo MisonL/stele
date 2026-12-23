@@ -20,17 +20,19 @@ type mutationJSON struct {
 	ID      string `json:"id"`
 	File    string `json:"file"`
 	ETag    string `json:"etag"`
+	DryRun  bool   `json:"dry_run"`
 	Renamed bool   `json:"renamed,omitempty"`
 	Deleted bool   `json:"deleted,omitempty"`
 }
 
-func newMutationJSON(action string, sc *store.Scope, res *store.Result, deleted bool) mutationJSON {
+func newMutationJSON(action string, sc *store.Scope, res *store.Result, deleted, dryRun bool) mutationJSON {
 	return mutationJSON{
 		Action:  action,
 		Scope:   string(sc.Kind),
 		ID:      idOf(res.File),
 		File:    res.File,
 		ETag:    res.ETag,
+		DryRun:  dryRun,
 		Renamed: res.Renamed,
 		Deleted: deleted,
 	}
@@ -58,7 +60,7 @@ func oneLine(s string) string {
 func (c *ctx) runAdd(argv []string) int {
 	p, err := parseFlags(flagSpec{
 		"title": true, "when": true, "desc": true, "scope": true,
-		"stdin": false, "no-when": false, "json": false,
+		"stdin": false, "no-when": false, "dry-run": false, "json": false,
 	}, argv)
 	if err != nil {
 		return c.usage("%v", err)
@@ -107,10 +109,12 @@ func (c *ctx) runAdd(argv []string) int {
 		return code
 	}
 
+	dry := p.boolean("dry-run")
 	res, err := sc.Add(store.AddRequest{
-		Title: title,
-		When:  oneLine(guard.StripPrivate(when)),
-		Body:  guard.StripPrivate(body),
+		Title:  title,
+		When:   oneLine(guard.StripPrivate(when)),
+		Body:   guard.StripPrivate(body),
+		DryRun: dry,
 	})
 	if err != nil {
 		return c.mutationFailure(sc, "", "", err)
@@ -118,7 +122,11 @@ func (c *ctx) runAdd(argv []string) int {
 	// 提醒走 stderr，所以 --json 下也照发（stdout 仍是纯 JSON）。
 	c.noteCrossScopeTwin(sc, res.File)
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON("add", sc, res, false))
+		return c.writeJSON(newMutationJSON("add", sc, res, false, dry))
+	}
+	if dry {
+		fmt.Fprintf(c.out, "将写入 %s/%s（etag %s）（dry-run，未写入）\n", sc.Kind, displayName(res.File), res.ETag)
+		return 0
 	}
 	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, displayName(res.File), res.ETag)
 	return 0
@@ -148,7 +156,7 @@ func (c *ctx) noteCrossScopeTwin(just *store.Scope, file string) {
 func (c *ctx) runEdit(argv []string) int {
 	p, err := parseFlags(flagSpec{
 		"title": true, "when": true, "desc": true, "scope": true,
-		"etag": true, "stdin": false, "json": false,
+		"etag": true, "stdin": false, "dry-run": false, "json": false,
 	}, argv)
 	if err != nil {
 		return c.usage("%v", err)
@@ -160,7 +168,7 @@ func (c *ctx) runEdit(argv []string) int {
 	if code != 0 {
 		return code
 	}
-	req := store.EditRequest{File: file, ETag: p.str("etag", "")}
+	req := store.EditRequest{File: file, ETag: p.str("etag", ""), DryRun: p.boolean("dry-run")}
 
 	if p.has("title") {
 		rawTitle := p.str("title", "")
@@ -214,8 +222,17 @@ func (c *ctx) runEdit(argv []string) int {
 	if err != nil {
 		return c.mutationFailure(sc, id, req.ETag, err)
 	}
+	dry := p.boolean("dry-run")
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON("edit", sc, res, false))
+		return c.writeJSON(newMutationJSON("edit", sc, res, false, dry))
+	}
+	if dry {
+		if res.Renamed {
+			fmt.Fprintf(c.out, "将重命名为 %s/%s（etag %s）（dry-run，未写入）\n", sc.Kind, displayName(res.File), res.ETag)
+		} else {
+			fmt.Fprintf(c.out, "将更新 %s/%s（etag %s）（dry-run，未写入）\n", sc.Kind, displayName(res.File), res.ETag)
+		}
+		return 0
 	}
 	if res.Renamed {
 		fmt.Fprintf(c.out, "已重命名为 %s/%s（etag %s，旧文件已删除）\n", sc.Kind, displayName(res.File), res.ETag)
@@ -226,7 +243,7 @@ func (c *ctx) runEdit(argv []string) int {
 }
 
 func (c *ctx) runRm(argv []string) int {
-	p, err := parseFlags(flagSpec{"scope": true, "etag": true, "json": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "etag": true, "dry-run": false, "json": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
@@ -238,12 +255,17 @@ func (c *ctx) runRm(argv []string) int {
 		return code
 	}
 	etag := p.str("etag", "")
-	res, err := sc.Remove(file, etag)
+	dry := p.boolean("dry-run")
+	res, err := sc.Remove(file, etag, dry)
 	if err != nil {
 		return c.mutationFailure(sc, id, etag, err)
 	}
 	if p.boolean("json") {
-		return c.writeJSON(newMutationJSON("rm", sc, res, true))
+		return c.writeJSON(newMutationJSON("rm", sc, res, true, dry))
+	}
+	if dry {
+		fmt.Fprintf(c.out, "将删除 %s/%s（dry-run，未删除）\n", sc.Kind, displayName(res.File))
+		return 0
 	}
 	fmt.Fprintf(c.out, "已删除 %s/%s\n", sc.Kind, displayName(res.File))
 	return 0

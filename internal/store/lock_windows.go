@@ -77,13 +77,59 @@ func localMutex(key string) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
+// openLockFile 以不跟随重解析点（软链/目录联接）的方式打开（必要时创建）锁文件。
+// os.OpenFile 在 Windows 上会跟随软链，所以这里直接用 CreateFile +
+// FILE_FLAG_OPEN_REPARSE_POINT 打开，再核对句柄属性：即使检查与打开之间有人把
+// 锁文件换成软链，也只会打开软链本身并被下面拒绝，不会顺着它写到目录外。
+func openLockFile(path string) (*os.File, error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := syscall.CreateFile(p,
+		syscall.GENERIC_READ|syscall.GENERIC_WRITE,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,
+		nil,
+		syscall.OPEN_ALWAYS,
+		syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var info syscall.ByHandleFileInformation
+	if err := syscall.GetFileInformationByHandle(h, &info); err != nil {
+		_ = syscall.CloseHandle(h)
+		return nil, err
+	}
+	if info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = syscall.CloseHandle(h)
+		return nil, fmt.Errorf("锁文件 %s 是重解析点/软链，拒绝打开", path)
+	}
+	if info.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = syscall.CloseHandle(h)
+		return nil, fmt.Errorf("锁文件 %s 是目录，拒绝打开", path)
+	}
+	f := os.NewFile(uintptr(h), path)
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开", path, fi.Mode())
+	}
+	return f, nil
+}
+
 // acquireLock 对 <dir>/.stele.lock 加排他锁，拿不到就阻塞。
 func acquireLock(dir string) (*fileLock, error) {
 	mu := localMutex(lockKey(dir))
 	mu.Lock()
 
 	path := filepath.Join(dir, lockFileName)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := openLockFile(path)
 	if err != nil {
 		mu.Unlock()
 		return nil, err
