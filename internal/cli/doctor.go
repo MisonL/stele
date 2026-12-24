@@ -167,6 +167,16 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 		report(sc.Dir, "dir_perm", fmt.Sprintf("目录权限过宽（%04o）：本机其他用户可读；建议 chmod 700 %s（下次写入也会自动收紧）",
 			fi.Mode().Perm(), sc.Dir))
 	}
+	// 锁文件必须与真跑同口径：stele 的写入只接受普通文件锁，且不跟随软链。
+	// 这里用 Lstat 而不是 Stat，否则指向普通文件的软链会被误判为健康。
+	lockPath := filepath.Join(sc.Dir, store.LockFileName)
+	if lfi, lerr := os.Lstat(lockPath); lerr == nil && !lfi.Mode().IsRegular() {
+		fix := "rm -- " + lockPath
+		if lfi.IsDir() {
+			fix = "rmdir -- " + lockPath
+		}
+		report(store.LockFileName, "bad_lock", fmt.Sprintf("锁文件不是常规文件（%s）：stele 会拒绝取锁，这一范围的写入都会失败；先确认没有正在进行的写入，再移走或删除（%s）", lfi.Mode(), fix))
+	}
 	res, err := sc.ListDetailed()
 	if err != nil {
 		// 目录读不了（权限掉了、信任坏了）不能让体检整体失败：其它作用域

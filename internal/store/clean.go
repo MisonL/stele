@@ -13,8 +13,9 @@ import (
 
 // 中间态文件的前缀：崩溃或强杀会在作用域目录里留下它们，doctor 会报出来。
 const (
-	TrashPrefix = ".stele-trash-" // 改名中途的旧文件
-	TmpPrefix   = ".stele-tmp-"   // 原子写中途的临时文件
+	TrashPrefix  = ".stele-trash-" // 改名中途的旧文件
+	TmpPrefix    = ".stele-tmp-"   // 原子写中途的临时文件
+	LockFileName = ".stele.lock"   // 作用域目录锁
 )
 
 // CleanFileError 是删除某个残留文件失败时的错误。文件名留在结构里而不是塞进字符串，

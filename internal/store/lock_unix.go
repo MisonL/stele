@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-const lockFileName = ".stele.lock"
+const lockFileName = LockFileName
 
 type fileLock struct {
 	f *os.File

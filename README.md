@@ -94,7 +94,7 @@ stele ls
 | `stele edit <id> --etag E [--dry-run]` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位；`--dry-run` 预演更新或改名（报告新文件名与 etag），不改文件 |
 | `stele rm <id> --etag E [--dry-run]` | 删除（**不可撤销**：没有回收站；global 记忆若已 `sync` 过，内容仍留在同步仓库的历史里——删除本身会在下一次 `sync` 时提交。删前先 `stele cat` 看一眼）；`--dry-run` 只校验 etag 与权限并报告将删除的文件，不删文件 |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分）；默认最多 8 条，`--limit N` 改上限，被截断时 stderr 说明还剩几条；查询词以 `-` 开头时用 `--` 分隔（`stele find -- --push`），`add`/`edit` 的正文同理 |
-| `stele doctor` | 只读体检。**阻断（exit 1）**：缺标题、超过 32KB、命中密钥、保留名、id 撞车、改名/原子写残留、改名中断且目标已丢失的残留（`orphan_trash`，可能是唯一副本）；**提示级（不影响退出码）**：缺 when、偏大（8KB 起）、文件名不规范、when 不像触发条件、跨作用域同名、孤儿目录、读不动的文件与目录、目录权限过宽、目标还在但残留内容与它不同的改名残留（`diverged_trash`，可能是未合并的旧版本） |
+| `stele doctor` | 只读体检。**阻断（exit 1）**：缺标题、超过 32KB、命中密钥、保留名、id 撞车、改名/原子写残留、改名中断且目标已丢失的残留（`orphan_trash`，可能是唯一副本）、非普通锁文件（`bad_lock`，软链/FIFO/设备/目录都会让取锁失败）；**提示级（不影响退出码）**：缺 when、偏大（8KB 起）、文件名不规范、when 不像触发条件、跨作用域同名、孤儿目录、读不动的文件与目录、目录权限过宽、目标还在但残留内容与它不同的改名残留（`diverged_trash`，可能是未合并的旧版本） |
 | `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
 | `stele clean` | 清掉崩溃/强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`，默认 `--scope all`）；目录锁内只删这两种前缀的普通文件，`--dry-run` 只列。`--force` 才删两类保守跳过的改名残留：目标已不存在的（可能是唯一副本，先 `mv` 回去确认）与目标还在但内容不同的（可能是未合并的旧版本，先 `diff` 确认） |
 | `stele skill install\|uninstall [--dry-run] [--json]`、`stele skill status [--json]` | 管理 Agent skill（内容随二进制内嵌；卸载只删自己写下的东西） |

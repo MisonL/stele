@@ -100,6 +100,66 @@ func TestDoctorReportsSecretWithoutEcho(t *testing.T) {
 	}
 }
 
+func TestDoctorReportsNonRegularLockFile(t *testing.T) {
+	home, _ := setup(t)
+	writeGlobalFile(t, home, "正常.md", "---\ntitle: 正常\nwhen: 涉及测试时触发\n---\n\n正文\n")
+	dir := filepath.Join(home, "global")
+	lockPath := filepath.Join(dir, store.LockFileName)
+
+	// 目录锁：Stat 与 Lstat 都能发现非普通，这里同时验证修复命令指向 rmdir。
+	if err := os.Mkdir(lockPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("非普通锁文件应让 doctor exit 1，实际 %d out=%s stderr=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "global/.stele.lock: 锁文件不是常规文件") || !strings.Contains(out, "rmdir -- "+lockPath) {
+		t.Fatalf("应点名锁文件并给出目录修复命令:\n%s", out)
+	}
+	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global", "--json")
+	if code != 1 || !strings.Contains(out, `"kind":"bad_lock"`) || !strings.Contains(out, `"ok":false`) {
+		t.Fatalf("--json 应报阻断级 bad_lock，code=%d out=%s stderr=%s", code, out, errOut)
+	}
+	if strings.Contains(out, `"advisory":true`) {
+		t.Fatalf("异常锁文件不能只是提示级:\n%s", out)
+	}
+
+	// 普通锁文件是写入留下的正常中间态，不能报异常。
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, []byte("locked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 || strings.Contains(out, "bad_lock") || strings.Contains(out, "锁文件不是常规文件") {
+		t.Fatalf("普通锁文件应被 doctor 忽略，code=%d out=%s stderr=%s", code, out, errOut)
+	}
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// 指向普通文件的软链只有 Lstat 能识破；用 Stat 会把它误判为健康。
+	target := filepath.Join(home, "outside.md")
+	if err := os.WriteFile(target, []byte("not a lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, lockPath); err != nil {
+		t.Skipf("平台不支持软链: %v", err)
+	}
+	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global")
+	if code != 1 {
+		t.Fatalf("软链锁文件应让 doctor exit 1，实际 %d out=%s stderr=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "锁文件不是常规文件") || !strings.Contains(out, "rm -- "+lockPath) {
+		t.Fatalf("应点名软链锁文件并给出 rm 命令:\n%s", out)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "not a lock" {
+		t.Fatalf("doctor 不应修改软链目标，content=%q err=%v", string(b), err)
+	}
+}
+
 // doctor 是只读的：不再有 --fix，也不许改任何文件。
 func TestDoctorIsReadOnly(t *testing.T) {
 	home, _ := setup(t)

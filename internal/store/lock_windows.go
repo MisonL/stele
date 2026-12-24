@@ -12,7 +12,7 @@ import (
 	"unsafe"
 )
 
-const lockFileName = ".stele.lock"
+const lockFileName = LockFileName
 
 // 只用标准库：从 kernel32 里取 LockFileEx / UnlockFileEx
 // （golang.org/x/sys/windows 也有，但本项目承诺零第三方依赖）。
