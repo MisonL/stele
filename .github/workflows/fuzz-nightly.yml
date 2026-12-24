@@ -13,6 +13,9 @@ on:
       fuzztime:
         description: 每个目标的模糊时长（Go duration，如 2m）
         default: 2m
+        type: string
+        pattern: '^[0-9]+(ns|us|ms|s|m|h)$'
+        required: false
 
 permissions:
   contents: read
@@ -36,6 +39,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: 校验 fuzztime 输入
+        run: |
+          if [[ ! "$FUZZTIME" =~ ^[0-9]+(ns|us|ms|s|m|h)$ ]]; then
+            echo "fuzztime 必须是数字加 ns/us/ms/s/m/h，收到: $FUZZTIME" >&2
+            exit 2
+          fi
       - name: 逐目标真模糊
         run: make fuzz-real FUZZTIME="$FUZZTIME"
       - name: 失败输入随日志留存

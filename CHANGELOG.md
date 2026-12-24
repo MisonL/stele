@@ -7,8 +7,9 @@
 - CI、nightly fuzz 与 release 工作流里的 GitHub Actions 改为固定到完整 commit SHA，并在注释里标出
   对应版本；checkout 同时显式 `persist-credentials: false`。major tag 可被重新指向，SHA 固定后
   tag 重指不会再把构建或发版引到替换后的 Action。Action 升级需人工核对 tag/SHA 后再改 pin。
-- nightly fuzz 的 `workflow_dispatch` 输入先写入 `env:`，再由 `run:` 引用变量，不再把外部输入直接
-  插进 shell 命令。
+- nightly fuzz 的 `workflow_dispatch` 输入先写入 `env:`，再由 `run:` 引用变量；输入同时要求
+  `^[0-9]+(ns|us|ms|s|m|h)$` 格式并显式校验，Makefile 的 `-fuzztime` 参数也加引号，避免外部输入
+  改变 shell 命令结构。
 
 ## [0.6.1] - 2026-12-24
 

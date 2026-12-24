@@ -51,12 +51,12 @@ ci: check verify acceptance versioning docker fuzz
 ## fuzz-real: 真模糊（逐目标时间盒；门禁不跑它，见 fuzz-nightly.yml）
 FUZZTIME ?= 30s
 fuzz-real:
-	$(GO) test -run '^$$' -fuzz FuzzPatchRoundTrip -fuzztime $(FUZZTIME) ./internal/rules
-	$(GO) test -run '^$$' -fuzz FuzzPatchIdempotent -fuzztime $(FUZZTIME) ./internal/rules
-	$(GO) test -run '^$$' -fuzz FuzzPatchReplacePath -fuzztime $(FUZZTIME) ./internal/rules
-	$(GO) test -run '^$$' -fuzz FuzzFrontmatter -fuzztime $(FUZZTIME) ./internal/store
-	$(GO) test -run '^$$' -fuzz FuzzSlug -fuzztime $(FUZZTIME) ./internal/guard
-	$(GO) test -run '^$$' -fuzz FuzzScanSecrets -fuzztime $(FUZZTIME) ./internal/guard
+	$(GO) test -run '^$$' -fuzz FuzzPatchRoundTrip -fuzztime "$(FUZZTIME)" ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzPatchIdempotent -fuzztime "$(FUZZTIME)" ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzPatchReplacePath -fuzztime "$(FUZZTIME)" ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzFrontmatter -fuzztime "$(FUZZTIME)" ./internal/store
+	$(GO) test -run '^$$' -fuzz FuzzSlug -fuzztime "$(FUZZTIME)" ./internal/guard
+	$(GO) test -run '^$$' -fuzz FuzzScanSecrets -fuzztime "$(FUZZTIME)" ./internal/guard
 
 ## version: 打印当前版本号（CI 与发版脚本用）
 version:
