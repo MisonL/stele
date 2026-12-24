@@ -100,6 +100,26 @@ func TestDoctorReportsSecretWithoutEcho(t *testing.T) {
 	}
 }
 
+func TestLockRemediationQuotesPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		path := `C:\Users\John Doe\.stele\global\.stele.lock`
+		if got, want := lockRemediation(path, true), `rmdir "`+path+`"`; got != want {
+			t.Fatalf("Windows 目录命令 = %q, want %q", got, want)
+		}
+		if got, want := lockRemediation(path, false), `del "`+path+`"`; got != want {
+			t.Fatalf("Windows 文件命令 = %q, want %q", got, want)
+		}
+		return
+	}
+	path := "/tmp/John Doe's/.stele/global/.stele.lock"
+	if got, want := lockRemediation(path, true), `rmdir -- '/tmp/John Doe'\''s/.stele/global/.stele.lock'`; got != want {
+		t.Fatalf("POSIX 目录命令 = %q, want %q", got, want)
+	}
+	if got, want := lockRemediation(path, false), `rm -- '/tmp/John Doe'\''s/.stele/global/.stele.lock'`; got != want {
+		t.Fatalf("POSIX 文件命令 = %q, want %q", got, want)
+	}
+}
+
 func TestDoctorReportsNonRegularLockFile(t *testing.T) {
 	home, _ := setup(t)
 	writeGlobalFile(t, home, "正常.md", "---\ntitle: 正常\nwhen: 涉及测试时触发\n---\n\n正文\n")
@@ -114,15 +134,31 @@ func TestDoctorReportsNonRegularLockFile(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("非普通锁文件应让 doctor exit 1，实际 %d out=%s stderr=%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "global/.stele.lock: 锁文件不是常规文件") || !strings.Contains(out, "rmdir -- "+lockPath) {
+	if !strings.Contains(out, "global/.stele.lock: 锁文件不是常规文件") || !strings.Contains(out, lockRemediation(lockPath, true)) {
 		t.Fatalf("应点名锁文件并给出目录修复命令:\n%s", out)
 	}
 	code, out, errOut = runCLI(t, "", "doctor", "--scope", "global", "--json")
-	if code != 1 || !strings.Contains(out, `"kind":"bad_lock"`) || !strings.Contains(out, `"ok":false`) {
-		t.Fatalf("--json 应报阻断级 bad_lock，code=%d out=%s stderr=%s", code, out, errOut)
+	if code != 1 || !strings.Contains(out, `"ok":false`) {
+		t.Fatalf("--json 应让异常锁文件返回 1，code=%d out=%s stderr=%s", code, out, errOut)
 	}
-	if strings.Contains(out, `"advisory":true`) {
-		t.Fatalf("异常锁文件不能只是提示级:\n%s", out)
+	var parsed struct {
+		OK     bool          `json:"ok"`
+		Issues []doctorIssue `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("--json 应可解析：%v\n%s", err, out)
+	}
+	found := false
+	for _, issue := range parsed.Issues {
+		if issue.Kind == "bad_lock" {
+			found = true
+			if issue.Scope != "global" || issue.File != store.LockFileName || issue.Advisory {
+				t.Fatalf("bad_lock 应是 global/.stele.lock 阻断项：%+v", issue)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("--json 应包含 bad_lock：%s", out)
 	}
 
 	// 普通锁文件是写入留下的正常中间态，不能报异常。
@@ -152,7 +188,7 @@ func TestDoctorReportsNonRegularLockFile(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("软链锁文件应让 doctor exit 1，实际 %d out=%s stderr=%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "锁文件不是常规文件") || !strings.Contains(out, "rm -- "+lockPath) {
+	if !strings.Contains(out, "锁文件不是常规文件") || !strings.Contains(out, lockRemediation(lockPath, false)) {
 		t.Fatalf("应点名软链锁文件并给出 rm 命令:\n%s", out)
 	}
 	if b, err := os.ReadFile(target); err != nil || string(b) != "not a lock" {
