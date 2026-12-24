@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-24
+
 ### Added
 
 - `stele doctor` 会检查 `.stele.lock` 本身是否为常规文件。软链、FIFO、设备、目录，或无法

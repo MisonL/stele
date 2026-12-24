@@ -16,7 +16,7 @@ import (
 )
 
 // Version 是发布版本号，与 CHANGELOG.md 和 git tag 保持一致。
-var Version = "0.6.0"
+var Version = "0.6.1"
 
 // 构建元数据，由 -ldflags -X 注入。
 var (
