@@ -322,7 +322,6 @@ func approxTokens(n int) string {
 	return fmt.Sprintf("%d", t)
 }
 
-// crossScopeDuplicates 报告跨作用域同名条目——歧义的制造者，必须能被发现。
 // lockRemediation 给当前平台的 shell 一条带正确引号的修复命令。
 // 路径可能含空格，裸拼 rm/rmdir 会误伤前面的词；这里只做提示，不代替用户执行删除。
 func lockRemediation(path string, isDir bool) string {
@@ -341,6 +340,7 @@ func lockRemediation(path string, isDir bool) string {
 	return "rm -- " + quoted
 }
 
+// crossScopeDuplicates 报告跨作用域同名条目——歧义的制造者，必须能被发现。
 func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
 	type key struct{ id string }
 	seen := make(map[key]map[store.Kind]store.Entry)
