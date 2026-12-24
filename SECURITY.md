@@ -26,7 +26,7 @@ stele 是一个本地 CLI，不联网，不监听端口，不跑的守护进程�
 - **不执行外部内容**：记忆正文是数据，不是命令；stele 不解释正文里的任何指令。
 - **`stele sync` 会上推**：只推 `global` 作用域，推之前逐文件扫密钥，命中就中止；不强制推送。
 - **发布与 CI 供应链**：工作流里的第三方 Action 固定到完整 commit SHA，checkout 不持久化凭据；
-  major tag 即使被维护者重新指向，也不会自动改变本次构建实际执行的 Action。项目不启用自动升级 bot；至少每季度（下次核对：2027-01-01）用 `git ls-remote <repo> "refs/tags/<tag>^{}"` 取 peel 后的 commit SHA，升级前人工核对 changelog 与提交。
+  major tag 即使被维护者重新指向，也不会自动改变本次构建实际执行的 Action。项目不启用自动升级 bot；至少每季度（下次核对：2027-01-01）先用 `git ls-remote <repo> "refs/tags/<tag>^{}"` 取 annotated tag 的 peel 结果；若为空，再取 `refs/tags/<tag>` 直接指向的 commit，升级前人工核对 changelog 与提交。
 - **工作流表达式不直接拼 shell**：可变的 `workflow_dispatch` 输入先放进 `env:`，`run:` 只引用 shell 变量，避免输入内容经表达式插值后改变命令结构。
 
 ## 不承诺的事
