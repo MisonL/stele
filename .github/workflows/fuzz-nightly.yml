@@ -39,8 +39,8 @@ jobs:
             exit 2
           fi
           case "$FUZZTIME" in
-            *s) seconds=${FUZZTIME%s} ;;
-            *m) seconds=$((${FUZZTIME%m} * 60)) ;;
+            *s) seconds=$((10#${FUZZTIME%s})) ;;
+            *m) seconds=$((10#${FUZZTIME%m} * 60)) ;;
           esac
           if (( seconds <= 0 || seconds > 240 )); then
             printf 'fuzztime 每目标须在 1s 到 240s 之间（六个目标串行，给 runner 留余量），收到: %q\n' "$FUZZTIME" >&2
