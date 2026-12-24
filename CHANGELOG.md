@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `stele doctor` 会检查 `.stele.lock` 本身是否为常规文件。软链、FIFO、设备、目录，或无法
+  `Lstat` 的锁路径均报阻断级 `bad_lock`，说明所有写入会拒绝取锁；普通文件锁不报错。
+  检查使用 `Lstat`，所以指向普通文件的软链也不会被误判为健康；修复提示按当前平台给出带引号的
+  `rm`/`rmdir` 或 `del`/`rmdir` 命令。
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"stele/internal/guard"
@@ -175,6 +176,18 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 		return issues, nil
 	}
 	entries := res.Entries
+	// 锁文件必须与真跑同口径：stele 的写入只接受普通文件锁，且不跟随软链。
+	// 这里用 Lstat 而不是 Stat，否则指向普通文件的软链会被误判为健康。
+	// bad_lock 不在 advisoryKinds，按阻断级处理：锁异常会让这一作用域的写入全部失败。
+	lockPath := filepath.Join(sc.Dir, store.LockFileName)
+	if lfi, lerr := os.Lstat(lockPath); lerr != nil {
+		if !os.IsNotExist(lerr) {
+			report(store.LockFileName, "bad_lock", fmt.Sprintf("无法检查锁文件：%v；stele 取锁前无法确认它是常规文件，先修好这一路径的权限或形态再写入", lerr))
+		}
+	} else if !lfi.Mode().IsRegular() {
+		report(store.LockFileName, "bad_lock", fmt.Sprintf("锁文件不是常规文件（%s）：stele 会拒绝取锁，这一范围的写入都会失败；先确认没有正在进行的写入，再移走或删除（%s）", lfi.Mode(), lockRemediation(lockPath, lfi.IsDir())))
+	}
+
 	// 读不动的文件：内容没被体检覆盖（密钥扫描也扫不到），要报出来。
 	for _, name := range res.Unreadable {
 		report(name, "unreadable", "记忆文件读不动（权限或内容损坏）；它的内容没被体检覆盖，先修好权限再体检")
@@ -307,6 +320,24 @@ func approxTokens(n int) string {
 		return fmt.Sprintf("%.1fk", float64(t)/1000)
 	}
 	return fmt.Sprintf("%d", t)
+}
+
+// lockRemediation 给当前平台的 shell 一条带正确引号的修复命令。
+// 路径可能含空格，裸拼 rm/rmdir 会误伤前面的词；这里只做提示，不代替用户执行删除。
+func lockRemediation(path string, isDir bool) string {
+	if runtime.GOOS == "windows" {
+		quoted := `"` + path + `"`
+		if isDir {
+			return "rmdir " + quoted
+		}
+		return "del " + quoted
+	}
+	// POSIX 单引号里只有单引号本身需要特殊处理。
+	quoted := "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+	if isDir {
+		return "rmdir -- " + quoted
+	}
+	return "rm -- " + quoted
 }
 
 // crossScopeDuplicates 报告跨作用域同名条目——歧义的制造者，必须能被发现。
