@@ -1,3 +1,5 @@
+# SECURITY: 第三方 Action 固定到完整 commit SHA（注释里的 tag 仅标来源）。
+# GitHub Actions 的 major tag 可被重新指向；SHA 固定才让 tag 重指无法进入构建路径。
 name: ci
 
 on:
@@ -18,8 +20,10 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -27,7 +31,7 @@ jobs:
       - name: fmt + vet（与本地 make check 同源）
         run: make fmt-check vet
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
       # windows 专属的文件（LockFileEx 那套实现）在 linux 上根本不参与分析，
@@ -41,8 +45,10 @@ jobs:
     name: test (ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -62,8 +68,10 @@ jobs:
     name: macos（race 测试 + 隔离验收）
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -80,8 +88,10 @@ jobs:
     name: windows（编译 + 全量测试）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -102,8 +112,10 @@ jobs:
     name: fuzz（种子语料）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -119,8 +131,10 @@ jobs:
     name: 隔离安装验收 (ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -134,7 +148,9 @@ jobs:
     name: Linux 专项（容器）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 容器内验收
         run: ./tests/docker/run.sh
 
@@ -142,10 +158,11 @@ jobs:
     name: 构建产物
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
@@ -173,7 +190,7 @@ jobs:
           ldd dist/stele-linux-amd64 2>&1 | grep -q "not a dynamic executable" \
             || { echo "产物不是静态链接"; ldd dist/stele-linux-amd64; exit 1; }
       - name: 归档产物
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stele-binaries
           path: dist/

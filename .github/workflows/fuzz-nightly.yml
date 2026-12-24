@@ -1,3 +1,5 @@
+# SECURITY: 第三方 Action 固定到完整 commit SHA（注释里的 tag 仅标来源）。
+# GitHub Actions 的 major tag 可被重新指向；SHA 固定才让 tag 重指无法进入构建路径。
 name: fuzz-nightly
 
 # 带 -fuzz 的时间盒真模糊放这里：每天一次 + 手动触发。
@@ -9,8 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: 每个目标的模糊时长（Go duration，如 2m）
+        description: 每个目标的模糊时长，仅支持 s/m，且每目标不超过 240 秒（如 2m）
         default: 2m
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -24,17 +28,36 @@ jobs:
     name: 真模糊（${{ github.event.inputs.fuzztime || '2m' }} / 目标）
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FUZZTIME: ${{ github.event.inputs.fuzztime || '2m' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - name: 校验 fuzztime 输入
+        shell: bash
+        run: |
+          if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m)$ ]] || (( ${#FUZZTIME} > 5 )); then
+            printf 'fuzztime 必须是数字加 s 或 m，收到: %q\n' "$FUZZTIME" >&2
+            exit 2
+          fi
+          case "$FUZZTIME" in
+            *s) seconds=$((10#${FUZZTIME%s})) ;;
+            *m) seconds=$((10#${FUZZTIME%m} * 60)) ;;
+          esac
+          if (( seconds <= 0 || seconds > 240 )); then
+            printf 'fuzztime 每目标须在 1s 到 240s 之间（六个目标串行，给 runner 留余量），收到: %q\n' "$FUZZTIME" >&2
+            exit 2
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
       - name: 逐目标真模糊
-        run: make fuzz-real FUZZTIME="${{ github.event.inputs.fuzztime || '2m' }}"
+        run: make fuzz-real FUZZTIME="$FUZZTIME"
       - name: 失败输入随日志留存
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-failures
           path: internal/**/testdata/fuzz
