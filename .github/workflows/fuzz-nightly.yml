@@ -34,7 +34,7 @@ jobs:
       - name: 校验 fuzztime 输入
         shell: bash
         run: |
-          if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m)$ ]]; then
+          if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m)$ ]] || (( ${#FUZZTIME} > 5 )); then
             printf 'fuzztime 必须是数字加 s 或 m，收到: %q\n' "$FUZZTIME" >&2
             exit 2
           fi

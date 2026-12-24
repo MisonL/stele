@@ -8,7 +8,7 @@
   对应版本；checkout 同时显式 `persist-credentials: false`。major tag 可被重新指向，SHA 固定后
   tag 重指不会再把构建或发版引到替换后的 Action。Action 升级需人工核对 tag/SHA 后再改 pin。
 - nightly fuzz 的 `workflow_dispatch` 输入先写入 `env:`，再由 `run:` 引用变量；工作流第一步用
-  POSIX/bash 校验只接受 `s`/`m` 且每目标不超过 240 秒，失败时只回显 `%q` 转义后的值，Makefile 的
+  bash 校验只接受 `s`/`m` 且每目标不超过 240 秒，失败时只回显 `%q` 转义后的值，Makefile 的
   `-fuzztime` 参数也加引号，避免外部输入改变 shell 命令结构。该校验不依赖 GitHub 的 input schema，由工作流第一步显式完成。
 
 ## [0.6.1] - 2026-12-24
