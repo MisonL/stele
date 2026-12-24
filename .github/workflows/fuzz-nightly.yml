@@ -1,3 +1,5 @@
+# SECURITY: 第三方 Action 固定到完整 commit SHA（注释里的 tag 仅标来源）。
+# GitHub Actions 的 major tag 可被重新指向；SHA 固定才让 tag 重指无法进入构建路径。
 name: fuzz-nightly
 
 # 带 -fuzz 的时间盒真模糊放这里：每天一次 + 手动触发。
@@ -25,8 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -34,7 +38,7 @@ jobs:
         run: make fuzz-real FUZZTIME="${{ github.event.inputs.fuzztime || '2m' }}"
       - name: 失败输入随日志留存
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-failures
           path: internal/**/testdata/fuzz
