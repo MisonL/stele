@@ -944,3 +944,54 @@ func TestSyncIgnoresRedirectedGitConfig(t *testing.T) {
 		t.Fatal("GIT_CONFIG_GLOBAL 被用来执行外部钩子了（应被剔除）")
 	}
 }
+
+// 首跑没有 global 记忆时仍建立只含 .gitignore 的基线提交。
+// 这是有意行为：没有 HEAD，首次 --push 无法建立远端跟踪分支。
+func TestSyncEmptyGlobalPushesBaselineCommit(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("init bare: %v %s", err, out)
+	}
+
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--remote", remote, "--push")
+	if code != 0 {
+		t.Fatalf("空 global 首次 sync --push 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "已同步 0 个文件") || !strings.Contains(out, "已推送到 origin") {
+		t.Fatalf("空首跑输出应说明 0 个文件并已推送:\n%s", out)
+	}
+	gdir := filepath.Join(home, "global")
+	if _, err := os.Stat(filepath.Join(gdir, ".git")); err != nil {
+		t.Fatalf("应初始化 global git 仓库: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(gdir, ".gitignore")); err != nil || !strings.Contains(string(b), ".stele.lock") {
+		t.Fatalf("基线应含正确 .gitignore: err=%v content=%q", err, b)
+	}
+
+	// HEAD 必须只有 .gitignore，不能把全局目录里的隐藏状态或空目录带进去。
+	show := exec.Command("git", "show", "--name-only", "--format=", "HEAD")
+	show.Dir = gdir
+	show.Env = append(os.Environ(), "HOME="+home)
+	b, err := show.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(b)) != ".gitignore" {
+		t.Fatalf("首跑提交应只含 .gitignore: err=%v out=%q", err, b)
+	}
+	count := exec.Command("git", "--git-dir", remote, "rev-list", "--count", "HEAD")
+	b, err = count.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(b)) != "1" {
+		t.Fatalf("远端应建立基线提交: err=%v out=%q", err, b)
+	}
+
+	// 第二次没有新文件，不再创建提交。
+	code, out, errOut = runCLI(t, "", "sync", "--scope", "global", "--push")
+	if code != 0 || !strings.Contains(out, "没有变更，远端已是最新") {
+		t.Fatalf("第二次空 sync 应报远端最新: code=%d out=%s err=%s", code, out, errOut)
+	}
+	count = exec.Command("git", "--git-dir", remote, "rev-list", "--count", "HEAD")
+	b, err = count.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(b)) != "1" {
+		t.Fatalf("第二次不应新增提交: err=%v out=%q", err, b)
+	}
+}

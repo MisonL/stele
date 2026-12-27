@@ -249,7 +249,8 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 
 - 只同步 `global` 作用域。project 记忆属于具体仓库，不进个人同步仓库。
 - 首次运行会 `git init` 并写 `.gitignore`（忽略 `.stele.lock`、`.stele-tmp-*`、`.stele-trash-*`——
-  与实现里真正产生的临时文件前缀一致）。
+  与实现里真正产生的临时文件前缀一致）。即使还没有任何记忆，也会创建一个只含 `.gitignore` 的
+  基线提交：没有 HEAD 时首次 `--push` 无法建立远端跟踪分支；之后无变更不再提交（`TestSyncEmptyGlobalPushesBaselineCommit`）。
 - **提交前对全部文件做密钥扫描**：CLI 写入已经拦过，但人手改的文件绕过了那条路。
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
@@ -320,7 +321,5 @@ macos job 不单独跑 vet。release 工作流在 tag 上构建 6 平台产物�
   `bump.sh`/`release-notes.sh`/`check-release-version.sh` 与 `changelog-audit`，见 ADR 0006。
 - **Windows 真机未手测**：CI 跑编译、`go vet` 与全量测试，权限位与软链语义有平台差异
   （见 §8），但没有人真的在 Windows 上跑完整装机流程。
-- **`sync` 零文件首跑会建一个基线提交**：只为初始化仓库与 `.gitignore`，之后无变更不再提交；
-  是否跳过空提交未定（影响首次 `--push` 的仓库基线）。
 - **`clean` 对 `diverged` 按逐字节比较（取舍）**：内容等价但格式不同（如重新 `add` 后未知键被
   规范化）也会被判 diverged，默认留下提示级 doctor 项，需 `--force` 收尾。方向保守。
