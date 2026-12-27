@@ -2,12 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-
-- `sync` 在还没有任何 global 记忆时仍创建只含 `.gitignore` 的基线提交，现已明确为有意行为并由
-  回归测试锁定：没有 HEAD 时首次 `--push` 无法建立远端跟踪分支。第二次及以后无变更不再提交。
-  同步更新 DESIGN §9/§12 与 README。
-
 ## [0.6.2] - 2026-12-27
 
 ### Fixed

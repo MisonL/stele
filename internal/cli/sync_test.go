@@ -966,8 +966,14 @@ func TestSyncEmptyGlobalPushesBaselineCommit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(gdir, ".git")); err != nil {
 		t.Fatalf("应初始化 global git 仓库: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(gdir, ".gitignore")); err != nil || !strings.Contains(string(b), ".stele.lock") {
-		t.Fatalf("基线应含正确 .gitignore: err=%v content=%q", err, b)
+	gitignore, err := os.ReadFile(filepath.Join(gdir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("读取 .gitignore: %v", err)
+	}
+	for _, want := range []string{".stele.lock", ".stele-tmp-*", ".stele-trash-*"} {
+		if !strings.Contains(string(gitignore), want) {
+			t.Fatalf(".gitignore 应含 %q: %q", want, gitignore)
+		}
 	}
 
 	// HEAD 必须只有 .gitignore，不能把全局目录里的隐藏状态或空目录带进去。
@@ -978,7 +984,16 @@ func TestSyncEmptyGlobalPushesBaselineCommit(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(b)) != ".gitignore" {
 		t.Fatalf("首跑提交应只含 .gitignore: err=%v out=%q", err, b)
 	}
-	count := exec.Command("git", "--git-dir", remote, "rev-list", "--count", "HEAD")
+	branchCmd := exec.Command("git", "symbolic-ref", "--short", "HEAD")
+	branchCmd.Dir = gdir
+	branchCmd.Env = append(os.Environ(), "HOME="+home)
+	branchOut, err := branchCmd.CombinedOutput()
+	branch := strings.TrimSpace(string(branchOut))
+	if err != nil || branch == "" {
+		t.Fatalf("读不出 stele 初始化分支: err=%v out=%q", err, branchOut)
+	}
+	count := exec.Command("git", "--git-dir", remote, "rev-list", "--count", "refs/heads/"+branch)
+	count.Env = branchCmd.Env
 	b, err = count.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(b)) != "1" {
 		t.Fatalf("远端应建立基线提交: err=%v out=%q", err, b)
@@ -989,7 +1004,8 @@ func TestSyncEmptyGlobalPushesBaselineCommit(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "没有变更，远端已是最新") {
 		t.Fatalf("第二次空 sync 应报远端最新: code=%d out=%s err=%s", code, out, errOut)
 	}
-	count = exec.Command("git", "--git-dir", remote, "rev-list", "--count", "HEAD")
+	count = exec.Command("git", "--git-dir", remote, "rev-list", "--count", "refs/heads/"+branch)
+	count.Env = branchCmd.Env
 	b, err = count.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(b)) != "1" {
 		t.Fatalf("第二次不应新增提交: err=%v out=%q", err, b)
