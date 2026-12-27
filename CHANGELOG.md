@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 锁文件被拒绝时，真跑与 `--dry-run` 的错误都会提示运行 `stele doctor` 查看具体修复命令。
+  Unix 在 `O_NOFOLLOW` 打开阶段（如 ELOOP）或 `fstat` 类型核对失败时、Windows 在打开失败、
+  重解析点/目录属性检查或 `fstat` 类型核对失败时都会补这条指引；原始错误链保留，权限不足或
+  父目录缺失仍返回原错误，不误指向 doctor。
+
 ### Security
 
 - CI、nightly fuzz 与 release 工作流里的 GitHub Actions 改为固定到完整 commit SHA，并在注释里标出

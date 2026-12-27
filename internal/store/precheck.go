@@ -71,7 +71,7 @@ func (sc *Scope) precheckLockDryRun(tightenBefore bool) error {
 	switch {
 	case err == nil:
 		if !lfi.Mode().IsRegular() {
-			return fmt.Errorf("锁文件 %s 不是常规文件（%s），无法取锁；先手工处理它", lockPath, lfi.Mode())
+			return fmt.Errorf("锁文件 %s 不是常规文件（%s），无法取锁%s", lockPath, lfi.Mode(), lockDoctorHint)
 		}
 		if !perm.CanOpenReadWrite(lfi) {
 			return fmt.Errorf("锁文件 %s 不可读写（%04o），无法取锁；先 chmod u+rw", lockPath, lfi.Mode().Perm())
