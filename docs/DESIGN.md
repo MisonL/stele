@@ -205,7 +205,8 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
   并发保护会退化（读取不受影响）。`doctor` 会发现改名与原子写残留（`.stele-trash-*` / `.stele-tmp-*`），
   但不会修复它（doctor 只读；清理走 `stele clean`，它在目录锁内只删这两种前缀的普通文件）。
   锁文件也不是漏网项：`.stele.lock` 为软链、FIFO、设备或目录时，`doctor` 报阻断级 `bad_lock`；
-  doctor 用 `Lstat` 做只读识别；dry-run 同样拒绝非普通锁文件；真跑通过不跟随软链打开并用 `fstat`
+  doctor 用 `Lstat` 做只读识别；dry-run 同样拒绝非普通锁文件；真跑通过不跟随软链打开并用 `fstat`；
+  三条路径的拒绝错误都指向 `stele doctor` 给出按类型处理的修复命令
   核对类型。三条路径口径一致，机制随平台而别。
   例外有三类，`clean` 默认都跳过（`--force` 才删）：
   - `<X>` 已不存在的孤儿残留：改名先移走旧文件再写新文件，这中间崩溃时它就是该记忆

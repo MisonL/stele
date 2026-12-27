@@ -45,6 +45,16 @@ func (sc *Scope) precheckAddDryRun() (dirExists bool, err error) {
 	return true, nil
 }
 
+func lockOpenHint(path string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if fi, lerr := os.Lstat(path); lerr == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("%w；运行 stele doctor 查看具体修复命令", err)
+	}
+	return err
+}
+
 // precheckEditRemoveDryRun 按 Edit/Remove 的顺序预检：先取锁，再收紧目录。
 // 因此目录当前不可写又缺锁文件时，真跑会在取锁一步失败（不会先 chmod）。
 func (sc *Scope) precheckEditRemoveDryRun() error {
@@ -71,7 +81,7 @@ func (sc *Scope) precheckLockDryRun(tightenBefore bool) error {
 	switch {
 	case err == nil:
 		if !lfi.Mode().IsRegular() {
-			return fmt.Errorf("锁文件 %s 不是常规文件（%s），无法取锁；先手工处理它", lockPath, lfi.Mode())
+			return fmt.Errorf("锁文件 %s 不是常规文件（%s），无法取锁；运行 stele doctor 查看具体修复命令", lockPath, lfi.Mode())
 		}
 		if !perm.CanOpenReadWrite(lfi) {
 			return fmt.Errorf("锁文件 %s 不可读写（%04o），无法取锁；先 chmod u+rw", lockPath, lfi.Mode().Perm())

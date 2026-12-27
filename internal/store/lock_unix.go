@@ -55,7 +55,7 @@ func (l *fileLock) release() {
 func openLockFile(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, lockOpenHint(path, err)
 	}
 	fi, err := f.Stat()
 	if err != nil {
@@ -64,7 +64,7 @@ func openLockFile(path string) (*os.File, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开", path, fi.Mode())
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开；运行 stele doctor 查看具体修复命令", path, fi.Mode())
 	}
 	return f, nil
 }

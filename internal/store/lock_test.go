@@ -163,6 +163,8 @@ func TestLockRejectsSymlink(t *testing.T) {
 	if lock, err := acquireLock(dir); err == nil {
 		lock.release()
 		t.Fatal("锁文件是软链时不该加锁成功")
+	} else if !strings.Contains(err.Error(), "stele doctor") {
+		t.Fatalf("软链锁错误应指向 doctor：%v", err)
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
 		t.Fatalf("目录外文件被动了: %v %q", err, data)
@@ -177,6 +179,8 @@ func TestLockRejectsSymlink(t *testing.T) {
 	if lock, err := acquireLock(dir2); err == nil {
 		lock.release()
 		t.Fatal("悬空软链锁文件不该加锁成功")
+	} else if !strings.Contains(err.Error(), "stele doctor") {
+		t.Fatalf("悬空软链锁错误应指向 doctor：%v", err)
 	}
 	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 		t.Fatalf("悬空软链的目标不该被创建: %v", err)

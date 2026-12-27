@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 锁文件被拒绝时，真跑与 `--dry-run` 的错误都会提示运行 `stele doctor` 查看具体修复命令；
+  Unix/Windows 在内核阶段拒绝软链（如 ELOOP）时也会补这条指引，不再只返回原始 OS 错误。
+
 ### Security
 
 - CI、nightly fuzz 与 release 工作流里的 GitHub Actions 改为固定到完整 commit SHA，并在注释里标出
