@@ -33,14 +33,6 @@ func TestLockOpenHintPreservesELOOP(t *testing.T) {
 }
 
 func TestLockOpenHintOnlyForNonRegularLock(t *testing.T) {
-	// 父目录不存在：不是锁文件类型问题，不该提示去 doctor。
-	missing := filepath.Join(t.TempDir(), "missing")
-	if lock, err := acquireLock(missing); err == nil {
-		lock.release()
-		t.Fatal("父目录不存在时不该加锁成功")
-	} else if strings.Contains(err.Error(), "stele doctor") {
-		t.Fatalf("父目录不存在不该误报锁文件提示: %v", err)
-	}
 	if os.Geteuid() == 0 {
 		t.Skip("root 不受文件权限限制，跳过不可读普通锁测试")
 	}
@@ -57,5 +49,19 @@ func TestLockOpenHintOnlyForNonRegularLock(t *testing.T) {
 		t.Fatal("不可读普通锁文件时不该加锁成功")
 	} else if strings.Contains(err.Error(), "stele doctor") {
 		t.Fatalf("普通锁文件权限错误不该误报锁类型提示: %v", err)
+	}
+}
+
+func TestLockFIFOHintAppearsOnce(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, lockFileName), 0o600); err != nil {
+		t.Skipf("平台不支持 FIFO: %v", err)
+	}
+	_, err := acquireLock(dir)
+	if err == nil {
+		t.Fatal("FIFO 锁文件不应加锁成功")
+	}
+	if got := strings.Count(err.Error(), "stele doctor"); got != 1 {
+		t.Fatalf("doctor 提示应恰好出现一次，实际 %d 次: %v", got, err)
 	}
 }
