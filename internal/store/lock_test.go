@@ -151,6 +151,19 @@ func TestLockHelperProcess(t *testing.T) {
 
 // 锁文件是软链时必须拒绝加锁：跟过去会锁住目录外的文件；
 // 悬空软链更不能顺着它把目标文件创建到目录外。
+func TestLockRejectsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, lockFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := acquireLock(dir); err == nil {
+		lock.release()
+		t.Fatal("锁文件是目录时不该加锁成功")
+	} else if !strings.Contains(err.Error(), "stele doctor") {
+		t.Fatalf("目录锁错误应指向 doctor：%v", err)
+	}
+}
+
 func TestLockRejectsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside")

@@ -104,11 +104,11 @@ func openLockFile(path string) (*os.File, error) {
 	}
 	if info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		_ = syscall.CloseHandle(h)
-		return nil, fmt.Errorf("锁文件 %s 是重解析点/软链，拒绝打开；运行 stele doctor 查看具体修复命令", path)
+		return nil, fmt.Errorf("锁文件 %s 是重解析点/软链，拒绝打开%s", path, lockDoctorHint)
 	}
 	if info.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
 		_ = syscall.CloseHandle(h)
-		return nil, fmt.Errorf("锁文件 %s 是目录，拒绝打开；运行 stele doctor 查看具体修复命令", path)
+		return nil, fmt.Errorf("锁文件 %s 是目录，拒绝打开%s", path, lockDoctorHint)
 	}
 	f := os.NewFile(uintptr(h), path)
 	fi, err := f.Stat()
@@ -118,7 +118,7 @@ func openLockFile(path string) (*os.File, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开；运行 stele doctor 查看具体修复命令", path, fi.Mode())
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开%s", path, fi.Mode(), lockDoctorHint)
 	}
 	return f, nil
 }

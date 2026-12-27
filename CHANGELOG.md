@@ -4,8 +4,10 @@
 
 ### Fixed
 
-- 锁文件被拒绝时，真跑与 `--dry-run` 的错误都会提示运行 `stele doctor` 查看具体修复命令；
-  Unix/Windows 在内核阶段拒绝软链（如 ELOOP）时也会补这条指引，不再只返回原始 OS 错误。
+- 锁文件被拒绝时，真跑与 `--dry-run` 的错误都会提示运行 `stele doctor` 查看具体修复命令。
+  Unix 在 `O_NOFOLLOW` 打开阶段（如 ELOOP）或 `fstat` 类型核对失败时、Windows 在打开失败、
+  重解析点/目录属性检查或 `fstat` 类型核对失败时都会补这条指引；原始错误链保留，权限不足或
+  父目录缺失仍返回原错误，不误指向 doctor。
 
 ### Security
 

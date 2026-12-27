@@ -64,7 +64,7 @@ func openLockFile(path string) (*os.File, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开；运行 stele doctor 查看具体修复命令", path, fi.Mode())
+		return nil, fmt.Errorf("锁文件 %s 不是常规文件（%s），拒绝打开%s", path, fi.Mode(), lockDoctorHint)
 	}
 	return f, nil
 }
