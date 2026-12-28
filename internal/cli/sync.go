@@ -97,10 +97,13 @@ func (c *ctx) runSync(argv []string) int {
 
 	// dry-run 不写盘：一个「只是看看」的命令不该在用户家目录里建出
 	// ~/.stele/global（连目录都不该有），所以建目录只在上面真跑的分支里做。
+	// 2. 先只读确认已有 .git 可用（坏仓库在写入 .gitignore 之前就报错），再决定是否初始化。
+	repoExists, hasOrigin, repoErr := syncRepoState(dir)
+	if repoErr != nil {
+		return c.fail("%v", repoErr)
+	}
 	res := syncResult{Dir: dir, Files: len(files), DryRun: dry}
-
-	// 2. 没仓库就初始化，并忽略锁文件与临时文件。
-	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
+	if !repoExists {
 		res.Init = true
 		if dry {
 			c.syncNote(p, "[dry-run] 将在 %s 初始化 git 仓库\n", dir)
@@ -163,10 +166,6 @@ func (c *ctx) runSync(argv []string) int {
 	if dry {
 		c.syncNote(p, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
 		if p.boolean("push") {
-			hasOrigin, err := syncOriginState(dir)
-			if err != nil {
-				return c.fail("%v", err)
-			}
 			if remoteURL == "" && !hasOrigin {
 				return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
 			}
@@ -304,28 +303,28 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 	fmt.Fprintf(c.out, format, args...)
 }
 
-// syncOriginState 只读判定 global sync 仓库是否已配置 origin。
-// 缺 .git 表示「尚未配置」（首次真跑会先初始化）；.git 存在但不可用必须报错，
-// 不能误指成缺 remote；仓库可用时 remote get-url 失败按「尚未配置」处理。
-// 显式 --git-dir 钉在 global/.git，避免无效 .git 触发 git 向上发现祖先仓库。
-func syncOriginState(dir string) (bool, error) {
+// syncRepoState 只读判定 global sync 仓库状态：
+//   - 缺 .git：exists=false，首次真跑会先初始化；
+//   - .git 存在但不可用：返回错误（不能误指成缺 remote，也不能让 git 向上发现祖先仓库）；
+//   - 仓库可用：exists=true，remote get-url 失败按 hasOrigin=false 处理。
+func syncRepoState(dir string) (exists, hasOrigin bool, err error) {
 	gitDir := filepath.Join(dir, ".git")
 	if _, err := os.Lstat(gitDir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return false, false, nil
 		}
-		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
+		return false, false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
 	readOnly := []string{"GIT_OPTIONAL_LOCKS=0"}
-	if _, err := gitWithEnv(dir, readOnly, "--git-dir", gitDir, "rev-parse", "--git-dir"); err != nil {
-		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
+	if _, err := gitWithEnv(dir, readOnly, "rev-parse", "--git-dir"); err != nil {
+		return true, false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
-	if _, err := gitWithEnv(dir, readOnly, "--git-dir", gitDir, "remote", "get-url", "origin"); err != nil {
+	if _, err := gitWithEnv(dir, readOnly, "remote", "get-url", "origin"); err != nil {
 		// rev-parse 已成功时，remote get-url 的非零退出通常就是 origin 尚未配置。
 		// 其它查询异常也保守报「没有 origin」；不把它伪装成成功。
-		return false, nil
+		return true, false, nil
 	}
-	return true, nil
+	return true, true, nil
 }
 
 // unpushedCount 返回本地领先上游的提交数与「是否有上游」。
@@ -487,11 +486,30 @@ func git(dir string, args ...string) (string, error) {
 }
 
 // gitWithEnv 同 git，但允许追加环境变量（例如 GIT_INDEX_FILE 指向临时索引）。
+//
+// 除 `git init` 外，所有命令都显式钉住 --git-dir=<dir>/.git 与 --work-tree=<dir>：
+// 只设 cwd 时，存在但无效的 .git 会让 git 向上发现祖先仓库，真跑可能把记忆提交到
+// 用户恰好放在上层的仓库里。`git init` 自身不向上发现，且目标就是 dir。
 func gitWithEnv(dir string, extra []string, args ...string) (string, error) {
+	if len(args) == 0 {
+		return "", errors.New("git 命令为空")
+	}
+	workDir := dir
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", fmt.Errorf("解析 git 工作目录失败: %w", err)
+		}
+		workDir = abs
+	}
+	cmdArgs := append([]string{}, args...)
+	if workDir != "" && cmdArgs[0] != "init" && cmdArgs[0] != "--git-dir" {
+		cmdArgs = append([]string{"--git-dir", filepath.Join(workDir, ".git"), "--work-tree", workDir}, cmdArgs...)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+	cmd.Dir = workDir
 	cmd.Env = append(syncGitEnv(), extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
