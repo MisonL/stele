@@ -237,6 +237,78 @@ func TestProjectScopeInRepo(t *testing.T) {
 	}
 }
 
+func TestLsLimitPerScope(t *testing.T) {
+	setupRepo(t)
+	for i := 1; i <= 3; i++ {
+		if code, _, errOut := runCLI(t, "", "add", "--title", fmt.Sprintf("项目%d", i), "--when", "测试", "正文"); code != 0 {
+			t.Fatalf("add project 失败: %d %s", code, errOut)
+		}
+		if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", fmt.Sprintf("全局%d", i), "--when", "测试", "正文"); code != 0 {
+			t.Fatalf("add global 失败: %d %s", code, errOut)
+		}
+	}
+
+	// 默认仍返回全部；没有截断提示。
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "all", "--json")
+	if code != 0 {
+		t.Fatalf("默认 ls 失败: %d %s", code, errOut)
+	}
+	if got := len(decodeArray(t, out)); got != 6 {
+		t.Fatalf("默认 ls 应有 6 条，实际 %d", got)
+	}
+	if strings.Contains(errOut, "未显示") {
+		t.Fatalf("未限流不该提示截断: %q", errOut)
+	}
+
+	// --limit 按作用域分别限制，两个作用域各 2 条，并分别说明隐藏数。
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "all", "--limit", "2", "--json")
+	if code != 0 {
+		t.Fatalf("ls --limit 失败: %d %s", code, errOut)
+	}
+	payload := decodeArray(t, out)
+	if len(payload) != 4 {
+		t.Fatalf("每个作用域限 2 条应得到 4 条，实际 %d", len(payload))
+	}
+	counts := map[string]int{}
+	for _, item := range payload {
+		counts[item["scope"].(string)]++
+	}
+	if counts["project"] != 2 || counts["global"] != 2 {
+		t.Fatalf("作用域分配不对: %v", counts)
+	}
+	for _, want := range []string{"project 还有 1 条未显示", "global 还有 1 条未显示"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("stderr 缺少 %q: %q", want, errOut)
+		}
+	}
+
+	// 指定单个作用域时只限制该作用域；未截断时不提示。
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "global", "--limit=2", "--json")
+	if code != 0 || len(decodeArray(t, out)) != 2 {
+		t.Fatalf("global 限 2 失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "global 还有 1 条未显示") || strings.Contains(errOut, "project 还有") {
+		t.Fatalf("只该提示 global: %q", errOut)
+	}
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "global", "--limit", "10", "--json")
+	if code != 0 || len(decodeArray(t, out)) != 3 || strings.Contains(errOut, "未显示") {
+		t.Fatalf("limit 足够时不该截断: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// 文本模式截断提示走 stderr，不混进 stdout。
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "all", "--limit", "1")
+	if code != 0 || strings.Contains(out, "未显示") || !strings.Contains(errOut, "还有 2 条未显示") {
+		t.Fatalf("文本模式截断提示不对: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// --limit 只接受正整数。
+	for _, arg := range []string{"0", "-1", "abc"} {
+		if code, _, errOut := runCLI(t, "", "ls", "--limit", arg); code != 2 || !strings.Contains(errOut, "--limit 需要正整数") {
+			t.Fatalf("非法 --limit %q 应 exit 2: code=%d err=%s", arg, code, errOut)
+		}
+	}
+}
+
 func TestSecretBlockedAndPrivateStripped(t *testing.T) {
 	setup(t)
 	secret := "sk-ant-api03-AaBbCcDdEeFfGgHh"

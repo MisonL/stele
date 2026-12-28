@@ -14,6 +14,7 @@ func (c *ctx) printActions() {
   stele doctor                        只读体检，不改任何文件
   add / edit / rm 加 --dry-run         只预演将写入/改名/删除的文件与 etag，不动磁盘
   find 加 --stats                      文本末尾显示总数；配合 --json 返回 query/total/returned/limit/truncated/results
+  ls 加 --limit N                      每个作用域最多显示 N 条；截断时 stderr 说明还有几条，默认全量
 `)
 }
 
@@ -22,7 +23,7 @@ func (c *ctx) printHelp() {
 
 用法:
   stele                                   无参数等价于 stele ls --scope all，并附可用动作
-  stele ls   [--scope all|project|global] [--json]
+  stele ls   [--scope all|project|global] [--limit N] [--json]
   stele cat  [--scope all] <id>... [--json]            一次最多 5 条
   stele add  --title <标题> [--when <触发条件> | --no-when]
            [--scope project] [--stdin] [--dry-run] [--json] [正文...]

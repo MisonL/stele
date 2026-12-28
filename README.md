@@ -88,7 +88,7 @@ stele ls
 
 | 命令 | 作用 |
 |---|---|
-| `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示 |
+| `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示；`--limit N` 每个作用域最多显示 N 条，截断时 stderr 说明还有几条，默认全量 |
 | `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条）；报「不存在」时，如果这个 id 有孤儿改名残留（目标已不在）会点名它，并提示先 `mv` 回原名、用 `stele doctor` 看详情，别当成从没写过 |
 | `stele add --title T (--when W \| --no-when) [--dry-run]` | 新建；`--when` 是触发条件（「涉及…时」），不需要就显式 `--no-when`；正文接位置参数或 `--stdin`；`--dry-run` 只校验并报告将写入的文件与 etag，不建目录、不落盘（校验失败照样 exit 1） |
 | `stele edit <id> --etag E [--dry-run]` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位；`--dry-run` 预演更新或改名（报告新文件名与 etag），不改文件 |

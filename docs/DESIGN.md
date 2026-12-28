@@ -91,7 +91,7 @@ when: 涉及生产发布或上线交接时触发
 
 ```
 stele                                     # = stele ls --scope all，并附动作提示
-stele ls   [--scope all|project|global] [--json]
+stele ls   [--scope all|project|global] [--limit N] [--json]
 stele cat  [--scope all] <id>... [--json]          # 一次最多 5 个
 stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [--dry-run] [--json] [正文...]
 stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [--dry-run] [--json] [正文...]
@@ -124,7 +124,9 @@ stele version [--verbose] [--json]
   `{query,total,returned,limit,truncated,results}`，空结果的 `results` 也是 `[]`。`total` 是实际匹配
   （得分大于 0）的可读条目数，不含读不动的文件（有读失败仍按既有契约 exit 1）；`query` 是位置参数
   用单个空格拼成的检索串。文本模式在结果后追加统计行；stderr 的截断提示保持不变。
-- `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
+- `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。`--limit N` 按作用域分别截取
+  前 N 条（默认全量）；文本与 `--json` 都在 stderr 说明被隐藏的条数，`--json` 仍返回数组，
+  不因截断改形状。`--limit` 非正整数是用法错误。
 - **退出码是契约**（ADR 0005）：0 成功；1 运行时失败（不存在、etag 不匹配、密钥被拦、
   `doctor` 发现阻断级问题、读不动的文件导致结果有缺失）；2 用法错误（参数、歧义、非法名）；
   3 输出失败（磁盘/配额满、写目标只读；不是 SIGPIPE）。`--json` 与文本模式同码。
