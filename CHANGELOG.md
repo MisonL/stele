@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `stele find` 新增 `--stats`：文本模式在结果后显示总数；配合 `--json` 返回包含
+  `query`、`total`、`returned`、`limit`、`truncated`、`results` 的对象。默认 `--json` 仍保持数组形状，
+  既有脚本不受影响；stderr 的截断说明也保持不变。
+
 ## [0.6.2] - 2026-12-27
 
 ### Fixed

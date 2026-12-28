@@ -96,7 +96,7 @@ stele cat  [--scope all] <id>... [--json]          # 一次最多 5 个
 stele add  --title T (--when W | --no-when) [--scope project] [--stdin] [--dry-run] [--json] [正文...]
 stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [--dry-run] [--json] [正文...]
 stele rm   <id> [--scope project] --etag E [--dry-run] [--json]
-stele find <关键词...> [--scope all] [--limit 8] [--json]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
+stele find <关键词...> [--scope all] [--limit 8] [--stats] [--json]   # 截断时 stderr 说明还剩几条；以 - 开头的词用 -- 分隔
 stele doctor [--scope all] [--json]                # 阻断级问题 exit 1
 stele sync [--scope global] [--remote <url>] [--message M] [--push] [--dry-run] [--json]
 stele clean [--scope all|project|global] [--dry-run] [--json] [--force]   # 清崩溃残留；默认 all
@@ -120,6 +120,10 @@ stele version [--verbose] [--json]
   非普通文件锁文件；**ACL 拒绝、只读卷、Windows ACL/文件占用，以及预检与真跑之间的并发变化无法在不尝试
   写入的前提下确认**。这些情况 dry-run 可能报「将写入/将删除」而真跑失败（真跑仍会如实 exit 1，
   不会假报成功）。`--json` 始终带 `dry_run` 布尔字段。
+- `find` 默认 `--json` 仍是数组，兼容既有脚本；加 `--stats` 才返回对象
+  `{query,total,returned,limit,truncated,results}`，空结果的 `results` 也是 `[]`。`total` 是实际匹配
+  （得分大于 0）的可读条目数，不含读不动的文件（有读失败仍按既有契约 exit 1）；`query` 是位置参数
+  用单个空格拼成的检索串。文本模式在结果后追加统计行；stderr 的截断提示保持不变。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
 - **退出码是契约**（ADR 0005）：0 成功；1 运行时失败（不存在、etag 不匹配、密钥被拦、
   `doctor` 发现阻断级问题、读不动的文件导致结果有缺失）；2 用法错误（参数、歧义、非法名）；
@@ -315,8 +319,6 @@ macos job 不单独跑 vet。release 工作流在 tag 上构建 6 平台产物�
   也不做遥测。若要做，先写 ADR。
 - **agy 的 skill 支持（未验证）**：本机未安装 agy，`docs/HARNESS.md` 标为低置信度；
   规则段靠它自动发现 `AGENTS.md`/`GEMINI.md`，skill 落点未实测。
-- **`find --json` 没有 `total`/`truncated`（取舍）**：数组是既定返回形状，截断信息走 stderr
-  （`还有 N 条匹配未显示`）。要给脚本稳定信号需要新增子命令或可选字段，属兼容性改动，暂不做。
 - **`rm` 是硬删除（取舍）**：只有 etag 保护，没有回收站；删错只能靠 git（`sync`）或备份恢复。
 - **预发布版本不支持（取舍）**：release 工作流第一步拒绝 `v0.6.0-rc.1` 这类 tag；要支持需同时改
   `bump.sh`/`release-notes.sh`/`check-release-version.sh` 与 `changelog-audit`，见 ADR 0006。

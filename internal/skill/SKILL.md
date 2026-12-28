@@ -29,7 +29,7 @@ stele ls
 | 新建 | `stele add --title "标题" --when "涉及…时" "正文"`（拿不准先加 `--dry-run` 预演） |
 | 更新 | `stele cat <id>` 取 etag → `stele edit <id> --etag <e> "新正文"`（唯一作用域时自动定位） |
 | 删除 | `stele rm <id> --etag <e>`（先 `--dry-run` 确认作用域与目标） |
-| 检索 | `stele find <关键词>` |
+| 检索 | `stele find <关键词>`（脚本要总数加 `--stats --json`；默认 `--json` 仍是数组） |
 | 体检 | `stele doctor`（只读，不改文件） |
 | 清残留 | `stele clean`（doctor 报 `unfinished_write` / `unfinished_rename` 时用；`orphan_trash`/`diverged_trash` 默认不删——前者可能是唯一副本（先 `mv` 回去确认），后者可能是未合并的旧版本（先 `diff` 确认），确认不要了再加 `--force`） |
 
