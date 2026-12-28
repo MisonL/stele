@@ -121,8 +121,9 @@ stele version [--verbose] [--json]
   写入的前提下确认**。这些情况 dry-run 可能报「将写入/将删除」而真跑失败（真跑仍会如实 exit 1，
   不会假报成功）。`--json` 始终带 `dry_run` 布尔字段。
 - `find` 默认 `--json` 仍是数组，兼容既有脚本；加 `--stats` 才返回对象
-  `{query,total,returned,limit,truncated,results}`，空结果的 `results` 也是 `[]`。文本模式在结果后
-  追加统计行；stderr 的截断提示保持不变。
+  `{query,total,returned,limit,truncated,results}`，空结果的 `results` 也是 `[]`。`total` 是实际匹配
+  （得分大于 0）的可读条目数，不含读不动的文件（有读失败仍按既有契约 exit 1）；`query` 是位置参数
+  用单个空格拼成的检索串。文本模式在结果后追加统计行；stderr 的截断提示保持不变。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
 - **退出码是契约**（ADR 0005）：0 成功；1 运行时失败（不存在、etag 不匹配、密钥被拦、
   `doctor` 发现阻断级问题、读不动的文件导致结果有缺失）；2 用法错误（参数、歧义、非法名）；

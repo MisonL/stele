@@ -1592,4 +1592,39 @@ func TestFindStatsJSONAndText(t *testing.T) {
 	if !strings.Contains(errOut, "还有 2 条匹配未显示") {
 		t.Fatalf("文本截断提示缺失: %q", errOut)
 	}
+
+	// 边界 total == limit：不截断，stderr 不该有旧提示，对象 truncated=false。
+	code, out, errOut = runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "3", "--stats", "--json")
+	if code != 0 || !strings.Contains(out, `"total":3`) || !strings.Contains(out, `"returned":3`) || !strings.Contains(out, `"truncated":false`) {
+		t.Fatalf("total == limit 应未截断: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if strings.Contains(errOut, "未显示") {
+		t.Fatalf("total == limit 不该提示截断: %q", errOut)
+	}
+
+	// 多个关键词的 query 以单空格拼接，且仍作为 JSON 字段原样返回。
+	code, out, errOut = runCLI(t, "", "find", "审批", "流程", "--scope", "global", "--stats", "--json")
+	if code != 0 {
+		t.Fatalf("多关键词 --stats 失败: %d %s", code, errOut)
+	}
+	var multi struct {
+		Query string `json:"query"`
+	}
+	if err := json.Unmarshal([]byte(out), &multi); err != nil {
+		t.Fatalf("多关键词 stdout 应是 JSON: %v\n%s", err, out)
+	}
+	if multi.Query != "审批 流程" {
+		t.Fatalf("query 字段不对: %q", multi.Query)
+	}
+
+	// 文本模式无命中时也只显示统计行。
+	code, out, errOut = runCLI(t, "", "find", "不存在的词", "--scope", "global", "--stats")
+	if code != 0 || strings.TrimSpace(out) != "共 0 条匹配，显示 0 条（limit 8）" {
+		t.Fatalf("无命中文本统计行不对: code=%d out=%q err=%s", code, out, errOut)
+	}
+
+	// --stats 是布尔参数，拒绝取值。
+	if code, _, _ := runCLI(t, "", "find", "审批", "--stats=1"); code != 2 {
+		t.Fatalf("--stats=1 应作为用法错误 exit 2，实际 %d", code)
+	}
 }

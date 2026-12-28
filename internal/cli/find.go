@@ -105,9 +105,8 @@ func (c *ctx) runFind(argv []string) int {
 			Score:    hit.Score,
 		})
 	}
-	truncated := total > limit
 	stats := findStatsResult{
-		Query: query, Total: total, Returned: len(results), Limit: limit, Truncated: truncated, Results: results,
+		Query: query, Total: total, Returned: len(results), Limit: limit, Truncated: len(results) < total, Results: results,
 	}
 
 	if len(unreadable) > 0 {
