@@ -106,7 +106,7 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	if p.has("limit") {
 		n, err := strconv.Atoi(p.str("limit", ""))
 		if err != nil || n <= 0 {
-			return c.usage("--limit 需要正整数")
+			return c.usage("--limit 需要正整数（收到 %q）", p.str("limit", ""))
 		}
 		limit = n
 	}

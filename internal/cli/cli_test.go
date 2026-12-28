@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"stele/internal/rules"
 	"stele/internal/store"
@@ -294,6 +295,16 @@ func TestLsLimitPerScope(t *testing.T) {
 	if code != 0 || len(decodeArray(t, out)) != 3 || strings.Contains(errOut, "未显示") {
 		t.Fatalf("limit 足够时不该截断: code=%d out=%s err=%s", code, out, errOut)
 	}
+	// 精确边界 limit == count 不截断。
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "global", "--limit", "3", "--json")
+	if code != 0 || len(decodeArray(t, out)) != 3 || strings.Contains(errOut, "未显示") {
+		t.Fatalf("limit 等于条目数时不该截断: code=%d out=%s err=%s", code, out, errOut)
+	}
+	// 重复 flag 沿用 parseFlags 的后者胜出，不报错也不取最小值。
+	code, out, errOut = runCLI(t, "", "ls", "--scope", "global", "--limit", "2", "--limit", "3", "--json")
+	if code != 0 || len(decodeArray(t, out)) != 3 || strings.Contains(errOut, "未显示") {
+		t.Fatalf("--limit 重复应后者胜出: code=%d out=%s err=%s", code, out, errOut)
+	}
 
 	// 文本模式截断提示走 stderr，不混进 stdout。
 	code, out, errOut = runCLI(t, "", "ls", "--scope", "all", "--limit", "1")
@@ -302,10 +313,49 @@ func TestLsLimitPerScope(t *testing.T) {
 	}
 
 	// --limit 只接受正整数。
-	for _, arg := range []string{"0", "-1", "abc"} {
+	for _, arg := range []string{"0", "-1", "abc", "99999999999999999999"} {
 		if code, _, errOut := runCLI(t, "", "ls", "--limit", arg); code != 2 || !strings.Contains(errOut, "--limit 需要正整数") {
 			t.Fatalf("非法 --limit %q 应 exit 2: code=%d err=%s", arg, code, errOut)
 		}
+	}
+}
+
+func TestLsLimitKeepsNewestPerScope(t *testing.T) {
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mtimes := []int64{1000, 2000, 3000}
+	names := []string{"a.md", "b.md", "c.md"}
+	for i, name := range names {
+		body := "---\ntitle: " + name[:len(name)-3] + " 条目\nwhen: 测试\n---\n\n正文\n"
+		if err := os.WriteFile(filepath.Join(gdir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Unix(mtimes[i], 0)
+		if err := os.Chtimes(filepath.Join(gdir, name), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global", "--limit", "2", "--json")
+	if code != 0 {
+		t.Fatalf("ls --limit 失败: %d %s", code, errOut)
+	}
+	payload := decodeArray(t, out)
+	if len(payload) != 2 {
+		t.Fatalf("应保留 2 条，实际 %d", len(payload))
+	}
+	if payload[0]["id"] != "c" || payload[1]["id"] != "b" {
+		t.Fatalf("应保留最新 c,b，实际 %v,%v", payload[0]["id"], payload[1]["id"])
+	}
+}
+
+func TestLsLimitEmptyScope(t *testing.T) {
+	_, _ = setup(t)
+	code, out, errOut := runCLI(t, "", "ls", "--scope", "global", "--limit", "1", "--json")
+	if code != 0 || strings.TrimSpace(out) != "[]" || strings.Contains(errOut, "未显示") {
+		t.Fatalf("空作用域 limit 应返回 []: code=%d out=%q err=%s", code, out, errOut)
 	}
 }
 
