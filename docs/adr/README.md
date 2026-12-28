@@ -13,3 +13,4 @@
 | [0006](0006-versioning-and-changelog.md) | 版本号与 CHANGELOG 体系 | 已采纳 |
 | [0007](0007-skill-in-binary.md) | skill 由二进制内嵌、幂等可逆 | 已采纳 |
 | [0008](0008-compatibility-stance.md) | 兼容性定位：读旧格式，不承诺布局与 ID 兼容 | 已采纳 |
+| [0009](0009-adoption-and-freshness.md) | 记忆采用与新鲜度：提示层优先，暂不引入宿主钩子 | 已采纳 |

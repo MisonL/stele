@@ -7,7 +7,7 @@
 这台机器上已经存在一个事实上的共享中枢，`stele` 只是插进去，不新建接口：
 
 ```
-~/.agents/AGENTS.md                 唯一规则主档（108KB）
+~/.agents/AGENTS.md                 唯一规则主档（2026-12-28 实测 136135 字节）
   ├─ ~/.claude/CLAUDE.md            109 字节，就是 @~/.agents/AGENTS.md
   ├─ ~/.codex/AGENTS.md             软链
   ├─ ~/.dsh/AGENTS.md               软链（只读前 65536 字节）
@@ -35,7 +35,9 @@
    `~/.claude/CLAUDE.md` 的 `@~/.agents/AGENTS.md` 要自己建；`install.sh` 不碰别的 harness
    的规则入口与配置文件（skill 软链另算），只检测并打印命令（`tests/acceptance.sh` 第 4 步
    自己造出这三条入口再验证解析）。
-1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`stele` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
+1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 136135 字节。`stele` 的规则段
+   960 字节，插在文件第 754 字节处，结束偏移 1714；四个已装 harness 已确认可见，
+   agy 因未安装仅为推断/待验证。若追加到末尾，dsh 看不到。
 2. **skill 只放一份。** `~/.agents/skills/stele/SKILL.md`，其余靠软链。复制四份必然漂移。
    唯一的例外是 Windows：没开开发者模式时建不了软链，`stele skill install` 会在
    harness 目录复制一份并留下 `.stele-managed` 标记。那份归 stele 管，每次 install
