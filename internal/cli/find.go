@@ -15,8 +15,17 @@ type findResult struct {
 	Score float64 `json:"score"`
 }
 
+type findStatsResult struct {
+	Query     string       `json:"query"`
+	Total     int          `json:"total"`
+	Returned  int          `json:"returned"`
+	Limit     int          `json:"limit"`
+	Truncated bool         `json:"truncated"`
+	Results   []findResult `json:"results"`
+}
+
 func (c *ctx) runFind(argv []string) int {
-	p, err := parseFlags(flagSpec{"scope": true, "limit": true, "json": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "limit": true, "json": false, "stats": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
@@ -96,6 +105,10 @@ func (c *ctx) runFind(argv []string) int {
 			Score:    hit.Score,
 		})
 	}
+	truncated := total > limit
+	stats := findStatsResult{
+		Query: query, Total: total, Returned: len(results), Limit: limit, Truncated: truncated, Results: results,
+	}
 
 	if len(unreadable) > 0 {
 		// 检索结果里少了读不动的文件，就必须说：否则「没搜到」会被当成
@@ -110,7 +123,11 @@ func (c *ctx) runFind(argv []string) int {
 		fmt.Fprintf(c.errw, "还有 %d 条匹配未显示（用 --limit %d 查看全部）\n", total-limit, total)
 	}
 	if p.boolean("json") {
-		if code := c.writeJSON(results); code != 0 {
+		var payload any = results
+		if p.boolean("stats") {
+			payload = stats
+		}
+		if code := c.writeJSON(payload); code != 0 {
 			return code
 		}
 		if len(unreadable) > 0 {
@@ -124,6 +141,9 @@ func (c *ctx) runFind(argv []string) int {
 			line += " — " + displayName(r.When)
 		}
 		fmt.Fprintln(c.out, line)
+	}
+	if p.boolean("stats") {
+		fmt.Fprintf(c.out, "共 %d 条匹配，显示 %d 条（limit %d）\n", stats.Total, stats.Returned, stats.Limit)
 	}
 	if len(unreadable) > 0 {
 		return 1

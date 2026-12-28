@@ -597,4 +597,19 @@ func TestFindReportsUnreadableFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatalf("stdout 应是纯 JSON: %v\n%s", err, out)
 	}
+	// --stats 一起用时也要先输出完整对象，再按读失败返回同码。
+	code, out, _ = runCLI(t, "", "find", "正文", "--scope", "global", "--stats", "--json")
+	if code != 1 {
+		t.Fatalf("--stats json 模式也应同码，实际 %d", code)
+	}
+	var stats struct {
+		Total   int              `json:"total"`
+		Results []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(out), &stats); err != nil {
+		t.Fatalf("--stats stdout 应是纯 JSON 对象: %v\n%s", err, out)
+	}
+	if stats.Total != 1 || len(stats.Results) != 1 {
+		t.Fatalf("--stats 应只统计能读的条目: %+v", stats)
+	}
 }

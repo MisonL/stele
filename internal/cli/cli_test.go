@@ -1529,3 +1529,67 @@ func TestFindLimitTruncationHint(t *testing.T) {
 		t.Fatalf("文本模式也应在 stderr 提示截断: %q", errOut)
 	}
 }
+
+func TestFindStatsJSONAndText(t *testing.T) {
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		body := "---\ntitle: " + name + " 审批\nwhen: 涉及审批时\n---\n\n审批流程\n"
+		if err := os.WriteFile(filepath.Join(gdir, name+".md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 默认 --json 仍是数组。
+	code, out, errOut := runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "1", "--json")
+	if code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "[") {
+		t.Fatalf("默认 --json 应保持数组: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// --stats 在保留 stderr 截断提示的同时，stdout 返回统计对象。
+	code, out, errOut = runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "1", "--stats", "--json")
+	if code != 0 {
+		t.Fatalf("find --stats 失败: %d %s", code, errOut)
+	}
+	var stats struct {
+		Query     string           `json:"query"`
+		Total     int              `json:"total"`
+		Returned  int              `json:"returned"`
+		Limit     int              `json:"limit"`
+		Truncated bool             `json:"truncated"`
+		Results   []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(out), &stats); err != nil {
+		t.Fatalf("--stats stdout 应是纯 JSON 对象: %v\n%s", err, out)
+	}
+	if stats.Query != "审批" || stats.Total != 3 || stats.Returned != 1 || stats.Limit != 1 || !stats.Truncated || len(stats.Results) != 1 {
+		t.Fatalf("统计字段不对: %+v", stats)
+	}
+	if !strings.Contains(errOut, "还有 2 条匹配未显示") {
+		t.Fatalf("--stats 仍应保留既有 stderr 截断提示: %q", errOut)
+	}
+
+	// 无命中时 results 必须是 [] 而不是 null；truncated=false。
+	code, out, errOut = runCLI(t, "", "find", "不存在的词", "--scope", "global", "--stats", "--json")
+	if code != 0 {
+		t.Fatalf("无命中的 --stats 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, `"results":[]`) || !strings.Contains(out, `"total":0`) || !strings.Contains(out, `"truncated":false`) {
+		t.Fatalf("无命中对象形状不对: %s", out)
+	}
+
+	// 文本模式：结果仍打到 stdout，末尾给统计行。
+	code, out, errOut = runCLI(t, "", "find", "审批", "--scope", "global", "--limit", "1", "--stats")
+	if code != 0 {
+		t.Fatalf("文本 --stats 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "共 3 条匹配，显示 1 条（limit 1）") {
+		t.Fatalf("文本统计行缺失:\n%s", out)
+	}
+	if !strings.Contains(errOut, "还有 2 条匹配未显示") {
+		t.Fatalf("文本截断提示缺失: %q", errOut)
+	}
+}

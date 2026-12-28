@@ -13,6 +13,7 @@ func (c *ctx) printActions() {
   stele find <关键词>                  检索记忆
   stele doctor                        只读体检，不改任何文件
   add / edit / rm 加 --dry-run         只预演将写入/改名/删除的文件与 etag，不动磁盘
+  find 加 --stats                      文本末尾显示总数；配合 --json 返回 total/returned/limit/truncated/results
 `)
 }
 
@@ -28,7 +29,7 @@ func (c *ctx) printHelp() {
   stele edit <id> [--scope project] --etag <etag>
            [--title <标题>] [--when <场景>] [--stdin] [--dry-run] [--json] [正文...]
   stele rm   <id> [--scope project] --etag <etag> [--dry-run] [--json]
-  stele find <关键词...> [--scope all] [--limit 8] [--json]
+  stele find <关键词...> [--scope all] [--limit 8] [--stats] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--scope global] [--remote <url>] [--message <说明>] [--push] [--dry-run] [--json]
                                                               # 把 global 记忆同步到私有 git 仓库
