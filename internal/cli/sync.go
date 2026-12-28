@@ -163,6 +163,9 @@ func (c *ctx) runSync(argv []string) int {
 	if dry {
 		c.syncNote(p, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
 		if p.boolean("push") {
+			if remoteURL == "" && !syncHasOrigin(dir) {
+				return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
+			}
 			c.syncNote(p, "[dry-run] 将推送到 origin\n")
 		}
 		return c.finishSync(res, p)
@@ -295,6 +298,17 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(c.out, format, args...)
+}
+
+// syncHasOrigin 只读检查 global 仓库是否已经配置 origin。
+// dry-run 承诺不写盘，不能为了这项检查创建仓库、锁文件或 remote；
+// 缺仓库或查询失败都按「尚未配置」处理，让真跑会失败的 --push 提前如实报错。
+func syncHasOrigin(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return false
+	}
+	_, err := git(dir, "remote", "get-url", "origin")
+	return err == nil
 }
 
 // unpushedCount 返回本地领先上游的提交数与「是否有上游」。

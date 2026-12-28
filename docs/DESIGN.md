@@ -259,6 +259,8 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 - **提交前对全部文件做密钥扫描**：CLI 写入已经拦过，但人手改的文件绕过了那条路。
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
+- `--push --dry-run` 会只读检查仓库是否已有 `origin`：未显式传 `--remote`，且 global 仓库或
+  `origin` 不存在时直接 exit 1，不再承诺「将推送」。网络连通性、远端权限与 URL 有效性仍要真跑才能验证。
 - 仓库里只有 `.md` 与 `.gitignore`：没有隐藏状态，也没有需要维护的索引。
 - 真跑在 global 目录锁内串行（与 `add`/`edit`/`rm` 同一把锁）：并发 sync 不会在首次
   `git init` 时互撞，扫描清单与提交内容来自同一份快照；网络推送前先放锁，写记忆不会被

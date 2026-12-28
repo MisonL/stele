@@ -168,6 +168,58 @@ func TestSyncDryRunDoesNotTouchRepo(t *testing.T) {
 	}
 }
 
+// --dry-run --push 不能承诺一个真跑必然失败的推送：缺 remote 要在 dry-run 就报错。
+func TestSyncDryRunChecksPushRemote(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: 同步干跑\nwhen: 同步测试\n---\n\n内容\n"
+	if err := os.WriteFile(filepath.Join(gdir, "同步干跑.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push")
+	if code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("无仓库无 remote 的 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("remote 检查失败前不该承诺推送:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(gdir, ".git")); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不应创建 git 仓库")
+	}
+	if _, err := os.Stat(filepath.Join(gdir, ".stele.lock")); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不应创建锁文件")
+	}
+
+	// 显式 --remote 时，dry-run 可以把「初始化后设置 origin」视为可完成。
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--remote", remote); code != 0 || !strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("无仓库但显式 --remote 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	initCmd := exec.Command("git", "init", "-q", gdir)
+	initCmd.Env = append(os.Environ(), "HOME="+home)
+	if b, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, b)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("已有仓库但没有 origin 时 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	addCmd := exec.Command("git", "-C", gdir, "remote", "add", "origin", remote)
+	addCmd.Env = append(os.Environ(), "HOME="+home)
+	if b, err := addCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v\n%s", err, b)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 0 || !strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("已有 origin 的 dry-run --push 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
 // sync 的提交范围必须等于扫描范围：非 .md 与子目录不得被 git add -A 顺带提交。
 func TestSyncDoesNotCommitUnscannedFiles(t *testing.T) {
 	gitEnv(t)

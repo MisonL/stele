@@ -32,7 +32,7 @@ func (c *ctx) printHelp() {
   stele find <关键词...> [--scope all] [--limit 8] [--stats] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现阻断问题时 exit 1（--json 同码）
   stele sync [--scope global] [--remote <url>] [--message <说明>] [--push] [--dry-run] [--json]
-                                                              # 把 global 记忆同步到私有 git 仓库
+                                                              # 把 global 记忆同步到私有 git 仓库；--push --dry-run 会检查 origin
   stele clean [--scope all|project|global] [--dry-run] [--json] [--force]  # 清掉崩溃残留（默认 all；孤儿/内容有分歧的残留默认跳过）
   stele rules install|uninstall|status [--agents-file P] [--dry-run] [--json]
                                                               # 管理全局主档里的规则段（--dry-run 只属 install|uninstall）

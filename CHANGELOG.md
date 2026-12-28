@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `stele sync --push --dry-run` 不再在缺少 `origin` 时假报「将推送」。未显式传 `--remote` 时，
+  dry-run 会只读检查 global git 仓库是否已配置 `origin`，缺失则 exit 1；网络连通性与远端权限
+  仍需真跑验证。
+
 ## [0.7.0] - 2026-12-28
 
 ### Added
