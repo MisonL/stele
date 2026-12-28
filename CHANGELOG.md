@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
 ### Added
 
 - `stele find` 新增 `--stats`：文本模式在结果后显示总数；配合 `--json` 返回包含
