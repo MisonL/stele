@@ -168,6 +168,260 @@ func TestSyncDryRunDoesNotTouchRepo(t *testing.T) {
 	}
 }
 
+// --dry-run --push 不能承诺一个真跑必然失败的推送：缺 remote 要在 dry-run 就报错。
+func TestSyncDryRunChecksPushRemote(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: 同步干跑\nwhen: 同步测试\n---\n\n内容\n"
+	if err := os.WriteFile(filepath.Join(gdir, "同步干跑.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+
+	// syncGitEnv 会剔除 GIT_DIR/GIT_WORK_TREE；外来仓库有 origin 也不能让 global 的 dry-run 误报可推送。
+	external := filepath.Join(t.TempDir(), "external")
+	if err := os.MkdirAll(external, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	initExternal := exec.Command("git", "init", "-q", external)
+	initExternal.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := initExternal.CombinedOutput(); err != nil {
+		t.Fatalf("git init external: %v\n%s", err, b)
+	}
+	addExternal := exec.Command("git", "-C", external, "remote", "add", "origin", remote)
+	addExternal.Env = initExternal.Env
+	if b, err := addExternal.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add external: %v\n%s", err, b)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(external, ".git"))
+	t.Setenv("GIT_WORK_TREE", external)
+
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push")
+	if code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("无仓库无 remote 的 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("remote 检查失败前不该承诺推送:\n%s", out)
+	}
+	code, out, errOut = runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--json")
+	if code != 1 || strings.TrimSpace(out) != "" || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("--json 失败路径不能输出半截 JSON: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(gdir, ".git")); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不应创建 git 仓库")
+	}
+	if _, err := os.Stat(filepath.Join(gdir, ".stele.lock")); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不应创建锁文件")
+	}
+
+	// 祖先目录是带 origin 的仓库时，无效的 global/.git 不能让 git 向上发现祖先仓库；
+	// --git-dir 必须钉死在 global/.git。
+	parentInit := exec.Command("git", "init", "-q", home)
+	parentInit.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := parentInit.CombinedOutput(); err != nil {
+		t.Fatalf("git init parent: %v\n%s", err, b)
+	}
+	parentRemote := exec.Command("git", "-C", home, "remote", "add", "origin", remote)
+	parentRemote.Env = parentInit.Env
+	if b, err := parentRemote.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add parent: %v\n%s", err, b)
+	}
+	if err := os.MkdirAll(filepath.Join(gdir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") || strings.Contains(errOut, "需要先配置 remote") {
+		t.Fatalf("坏 .git 应报仓库检查失败而不是误指 remote: code=%d out=%s err=%s", code, out, errOut)
+	}
+	// 显式 --remote 也不能跳过仓库可用性检查。
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--remote", remote); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") {
+		t.Fatalf("坏 .git 配显式 --remote 仍应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if err := os.RemoveAll(filepath.Join(gdir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 悬空软链 .git 也是不可用仓库，不能误报缺 remote。软链失败只跳过子用例，
+	// 后面的显式 --remote / origin 断言仍要在 Windows 上跑。
+	t.Run("dangling .git symlink", func(t *testing.T) {
+		dangling := filepath.Join(t.TempDir(), "missing-gitdir")
+		if err := os.Symlink(dangling, filepath.Join(gdir, ".git")); err != nil {
+			t.Skipf("当前环境不支持软链: %v", err)
+		}
+		if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") {
+			t.Fatalf("悬空 .git 软链应报仓库检查失败: code=%d out=%s err=%s", code, out, errOut)
+		}
+		if err := os.Remove(filepath.Join(gdir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// 显式 --remote 时，dry-run 可以把「初始化后设置 origin」视为可完成。
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--remote", remote); code != 0 || !strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("无仓库但显式 --remote 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	initCmd := exec.Command("git", "init", "-q", gdir)
+	initCmd.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, b)
+	}
+	// 此时 global 仓库有效但无 origin；即使外部 GIT_DIR 指向带 origin 的仓库，
+	// 显式 --git-dir 也只会检查 global/.git，仍应报缺 remote。
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("已有仓库但没有 origin 时 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	addCmd := exec.Command("git", "-C", gdir, "remote", "add", "origin", remote)
+	addCmd.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := addCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v\n%s", err, b)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 0 || !strings.Contains(out, "将推送到 origin") {
+		t.Fatalf("已有 origin 的 dry-run --push 应成功: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+// 真跑遇到无效 global/.git 时，绝不能向上发现并提交/推送到祖先仓库。
+func TestSyncInvalidGitDirDoesNotTouchAncestor(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ntitle: 坏仓库\nwhen: 测试\n---\n\n内容\n"
+	if err := os.WriteFile(filepath.Join(gdir, "坏仓库.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	cleanEnv := append(syncGitEnv(), "HOME="+home)
+	runGit := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = cleanEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("", "init", "-q", "--bare", remote)
+	runGit(home, "init", "-q")
+	if err := os.WriteFile(filepath.Join(home, "parent.txt"), []byte("parent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gitignore"), []byte(".stele.lock\n.stele-tmp-*\n.stele-trash-*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(home, "add", "parent.txt", "global", ".gitignore")
+	runGit(home, "commit", "-qm", "parent")
+	if got := runGit(home, "status", "--porcelain"); got != "" {
+		t.Fatalf("测试祖先仓库初始应干净: %q", got)
+	}
+	runGit(home, "remote", "add", "origin", remote)
+	before := runGit(home, "rev-parse", "HEAD")
+
+	if err := os.MkdirAll(filepath.Join(gdir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--remote", remote, "--push")
+	if code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") {
+		t.Fatalf("坏 global/.git 真跑应在写入前失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if got := runGit(home, "rev-parse", "HEAD"); got != before {
+		t.Fatalf("祖先仓库 HEAD 被改动: %s -> %s", before, got)
+	}
+	if got := runGit(home, "status", "--porcelain"); got != "" {
+		t.Fatalf("sync 失败不应污染祖先工作区: %q", got)
+	}
+	if got := runGit(home, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("sync 失败不应污染祖先暂存区: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(gdir, ".gitignore")); !os.IsNotExist(err) {
+		t.Fatalf("仓库校验失败前不应写 .gitignore: %v", err)
+	}
+	refs := runGit("", "--git-dir", remote, "for-each-ref", "--format=%(refname)")
+	if refs != "" {
+		t.Fatalf("坏仓库失败时远端不该有 ref: %q", refs)
+	}
+}
+
+func TestSyncGitArgsPinsAndRejectsGlobalOptions(t *testing.T) {
+	dir := t.TempDir()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, argv, err := syncGitArgs(dir, []string{"remote", "get-url", "origin"})
+	if err != nil {
+		t.Fatalf("syncGitArgs: %v", err)
+	}
+	if work != abs {
+		t.Fatalf("workDir = %q, want %q", work, abs)
+	}
+	want := []string{"--git-dir", filepath.Join(abs, ".git"), "--work-tree", abs, "remote", "get-url", "origin"}
+	if len(argv) != len(want) {
+		t.Fatalf("argv = %v", argv)
+	}
+	for i := range want {
+		if argv[i] != want[i] {
+			t.Fatalf("argv[%d] = %q, want %q", i, argv[i], want[i])
+		}
+	}
+	if _, _, err := syncGitArgs(dir, []string{"init", "-q"}); err != nil {
+		t.Fatalf("init 不应钉 git-dir: %v", err)
+	}
+	for _, argv := range [][]string{{"--git-dir", "rev-parse"}, {"--git-dir=/tmp/other", "status"}, {"--work-tree=/tmp/other", "commit"}, {"-C", "/tmp/other", "status"}} {
+		if _, _, err := syncGitArgs(dir, argv); err == nil {
+			t.Fatalf("应拒绝全局参数 %v", argv)
+		}
+	}
+	if _, _, err := syncGitArgs("", []string{"status"}); err == nil || !strings.Contains(err.Error(), "git 工作目录为空") {
+		t.Fatalf("空工作目录应报错: %v", err)
+	}
+	if _, _, err := syncGitArgs(dir, nil); err == nil || !strings.Contains(err.Error(), "git 命令为空") {
+		t.Fatalf("空命令应报错: %v", err)
+	}
+	if _, got, err := syncGitArgs(dir, []string{"rev-parse", "--git-dir"}); err != nil || got[4] != "rev-parse" || got[5] != "--git-dir" {
+		t.Fatalf("rev-parse 的子命令 --git-dir 不应误杀: err=%v argv=%v", err, got)
+	}
+}
+
+func TestSyncGitEnvStripsRedirectingVars(t *testing.T) {
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT"} {
+		switch name {
+		case "GIT_CONFIG_COUNT":
+			t.Setenv(name, "1")
+		default:
+			t.Setenv(name, "/tmp/other-repo")
+		}
+	}
+	env := syncGitEnv()
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT":
+			t.Fatalf("syncGitEnv 不应保留 %s: %q", name, kv)
+		}
+	}
+	want := map[string]bool{"GIT_TERMINAL_PROMPT=0": false, "GIT_LITERAL_PATHSPECS=1": false}
+	for _, kv := range env {
+		if _, ok := want[kv]; ok {
+			want[kv] = true
+		}
+	}
+	for kv, ok := range want {
+		if !ok {
+			t.Fatalf("syncGitEnv 缺少 %s", kv)
+		}
+	}
+}
+
 // sync 的提交范围必须等于扫描范围：非 .md 与子目录不得被 git add -A 顺带提交。
 func TestSyncDoesNotCommitUnscannedFiles(t *testing.T) {
 	gitEnv(t)
