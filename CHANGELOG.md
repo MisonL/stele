@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
 ### Fixed
 
 - `stele sync --push --dry-run` 不再在缺少 `origin` 时假报「将推送」。未显式传 `--remote` 时，
