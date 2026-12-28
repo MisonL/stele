@@ -182,8 +182,26 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 	}
 	remote := filepath.Join(t.TempDir(), "remote.git")
 
-	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push")
-	if code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
+	// syncGitEnv 会剔除 GIT_DIR/GIT_WORK_TREE；外来仓库有 origin 也不能让 global 的 dry-run 误报可推送。
+	external := filepath.Join(t.TempDir(), "external")
+	if err := os.MkdirAll(external, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	initExternal := exec.Command("git", "init", "-q", external)
+	initExternal.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := initExternal.CombinedOutput(); err != nil {
+		t.Fatalf("git init external: %v\n%s", err, b)
+	}
+	addExternal := exec.Command("git", "-C", external, "remote", "add", "origin", remote)
+	addExternal.Env = initExternal.Env
+	if b, err := addExternal.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add external: %v\n%s", err, b)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(external, ".git"))
+	t.Setenv("GIT_WORK_TREE", external)
+
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--json")
+	if code != 1 || strings.TrimSpace(out) != "" || !strings.Contains(errOut, "--push 需要先配置 remote") {
 		t.Fatalf("无仓库无 remote 的 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if strings.Contains(out, "将推送到 origin") {
@@ -196,13 +214,24 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 		t.Fatal("dry-run 不应创建锁文件")
 	}
 
+	// .git 存在但不可用时，诊断不能错误地让用户去配 remote。
+	if err := os.MkdirAll(filepath.Join(gdir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") || strings.Contains(errOut, "需要先配置 remote") {
+		t.Fatalf("坏 .git 应报仓库检查失败而不是误指 remote: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if err := os.RemoveAll(filepath.Join(gdir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
 	// 显式 --remote 时，dry-run 可以把「初始化后设置 origin」视为可完成。
 	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--remote", remote); code != 0 || !strings.Contains(out, "将推送到 origin") {
 		t.Fatalf("无仓库但显式 --remote 应成功: code=%d out=%s err=%s", code, out, errOut)
 	}
 
 	initCmd := exec.Command("git", "init", "-q", gdir)
-	initCmd.Env = append(os.Environ(), "HOME="+home)
+	initCmd.Env = append(syncGitEnv(), "HOME="+home)
 	if b, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, b)
 	}
@@ -211,7 +240,7 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 	}
 
 	addCmd := exec.Command("git", "-C", gdir, "remote", "add", "origin", remote)
-	addCmd.Env = append(os.Environ(), "HOME="+home)
+	addCmd.Env = append(syncGitEnv(), "HOME="+home)
 	if b, err := addCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git remote add: %v\n%s", err, b)
 	}

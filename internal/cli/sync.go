@@ -163,8 +163,14 @@ func (c *ctx) runSync(argv []string) int {
 	if dry {
 		c.syncNote(p, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
 		if p.boolean("push") {
-			if remoteURL == "" && !syncHasOrigin(dir) {
-				return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
+			if remoteURL == "" {
+				hasOrigin, err := syncHasOrigin(dir)
+				if err != nil {
+					return c.fail("%v", err)
+				}
+				if !hasOrigin {
+					return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
+				}
 			}
 			c.syncNote(p, "[dry-run] 将推送到 origin\n")
 		}
@@ -303,12 +309,24 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 // syncHasOrigin 只读检查 global 仓库是否已经配置 origin。
 // dry-run 承诺不写盘，不能为了这项检查创建仓库、锁文件或 remote；
 // 缺仓库或查询失败都按「尚未配置」处理，让真跑会失败的 --push 提前如实报错。
-func syncHasOrigin(dir string) bool {
+func syncHasOrigin(dir string) (bool, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
-	_, err := git(dir, "remote", "get-url", "origin")
-	return err == nil
+	readOnly := []string{"GIT_OPTIONAL_LOCKS=0"}
+	if _, err := gitWithEnv(dir, readOnly, "rev-parse", "--git-dir"); err != nil {
+		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
+	}
+	_, err := gitWithEnv(dir, readOnly, "remote", "get-url", "origin")
+	if err != nil {
+		// rev-parse 已成功时，remote get-url 的非零退出通常就是 origin 尚未配置。
+		// 其它查询异常也保守报「没有 origin」；不把它伪装成成功。
+		return false, nil
+	}
+	return true, nil
 }
 
 // unpushedCount 返回本地领先上游的提交数与「是否有上游」。
