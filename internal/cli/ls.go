@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,12 +95,20 @@ func stderrSafe(s string) string {
 }
 
 func (c *ctx) runLs(argv []string, footer bool) int {
-	p, err := parseFlags(flagSpec{"scope": true, "json": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "limit": true, "json": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
 	if len(p.pos) > 0 {
 		return c.usage("ls 不接受位置参数（收到了 %q）", strings.Join(p.pos, " "))
+	}
+	limit := 0
+	if p.has("limit") {
+		n, err := strconv.Atoi(p.str("limit", ""))
+		if err != nil || n <= 0 {
+			return c.usage("--limit 需要正整数（收到 %q）", p.str("limit", ""))
+		}
+		limit = n
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
 	c.noteNoProject()
@@ -117,13 +126,23 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 	lists := make([]listing, 0, len(scopes))
 	items := make([]itemJSON, 0)
 	var unreadable []string
+	type truncatedNote struct {
+		scope  string
+		hidden int
+	}
+	var truncated []truncatedNote
 	for _, sc := range scopes {
 		res, err := sc.ListDetailed()
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		lists = append(lists, listing{scope: sc, entries: res.Entries})
-		for _, e := range res.Entries {
+		entries := res.Entries
+		if limit > 0 && len(entries) > limit {
+			truncated = append(truncated, truncatedNote{scope: string(sc.Kind), hidden: len(entries) - limit})
+			entries = entries[:limit]
+		}
+		lists = append(lists, listing{scope: sc, entries: entries})
+		for _, e := range entries {
 			items = append(items, itemFor(sc, e))
 		}
 		for _, name := range res.Unreadable {
@@ -137,6 +156,9 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 		for _, name := range unreadable {
 			fmt.Fprintf(c.errw, "读取失败: %s（权限或内容损坏，未列入）\n", name)
 		}
+	}
+	for _, t := range truncated {
+		fmt.Fprintf(c.errw, "%s 还有 %d 条未显示（增大 --limit 或省略 --limit 查看全部）\n", t.scope, t.hidden)
 	}
 	if p.boolean("json") {
 		if code := c.writeJSON(items); code != 0 {

@@ -24,7 +24,7 @@ stele ls
 
 | 目的 | 命令 |
 |---|---|
-| 看有什么 | `stele ls` |
+| 看有什么 | `stele ls`（记忆很多时加 `--limit N`，每个作用域最多 N 条） |
 | 读一条（顺带拿 etag） | `stele cat <id> [id...]` |
 | 新建 | `stele add --title "标题" --when "涉及…时" "正文"`（拿不准先加 `--dry-run` 预演） |
 | 更新 | `stele cat <id>` 取 etag → `stele edit <id> --etag <e> "新正文"`（唯一作用域时自动定位） |
