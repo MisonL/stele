@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 ### Added
 
 - `stele ls` 新增 `--limit N`：每个作用域最多显示 N 条，默认仍返回全量。截断时在 stderr 说明
