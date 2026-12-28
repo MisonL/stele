@@ -163,14 +163,12 @@ func (c *ctx) runSync(argv []string) int {
 	if dry {
 		c.syncNote(p, "[dry-run] 将提交 %d 个文件到 %s 的 git 仓库\n", len(files), dir)
 		if p.boolean("push") {
-			if remoteURL == "" {
-				hasOrigin, err := syncHasOrigin(dir)
-				if err != nil {
-					return c.fail("%v", err)
-				}
-				if !hasOrigin {
-					return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
-				}
+			hasOrigin, err := syncOriginState(dir)
+			if err != nil {
+				return c.fail("%v", err)
+			}
+			if remoteURL == "" && !hasOrigin {
+				return c.fail("--push 需要先配置 remote：stele sync --remote <私有仓库地址>")
 			}
 			c.syncNote(p, "[dry-run] 将推送到 origin\n")
 		}
@@ -306,22 +304,23 @@ func (c *ctx) syncNote(p *parsed, format string, args ...any) {
 	fmt.Fprintf(c.out, format, args...)
 }
 
-// syncHasOrigin 只读检查 global 仓库是否已经配置 origin。
-// dry-run 承诺不写盘，不能为了这项检查创建仓库、锁文件或 remote；
-// 缺仓库或查询失败都按「尚未配置」处理，让真跑会失败的 --push 提前如实报错。
-func syncHasOrigin(dir string) (bool, error) {
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+// syncOriginState 只读判定 global sync 仓库是否已配置 origin。
+// 缺 .git 表示「尚未配置」（首次真跑会先初始化）；.git 存在但不可用必须报错，
+// 不能误指成缺 remote；仓库可用时 remote get-url 失败按「尚未配置」处理。
+// 显式 --git-dir 钉在 global/.git，避免无效 .git 触发 git 向上发现祖先仓库。
+func syncOriginState(dir string) (bool, error) {
+	gitDir := filepath.Join(dir, ".git")
+	if _, err := os.Lstat(gitDir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
 	readOnly := []string{"GIT_OPTIONAL_LOCKS=0"}
-	if _, err := gitWithEnv(dir, readOnly, "rev-parse", "--git-dir"); err != nil {
+	if _, err := gitWithEnv(dir, readOnly, "--git-dir", gitDir, "rev-parse", "--git-dir"); err != nil {
 		return false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
-	_, err := gitWithEnv(dir, readOnly, "remote", "get-url", "origin")
-	if err != nil {
+	if _, err := gitWithEnv(dir, readOnly, "--git-dir", gitDir, "remote", "get-url", "origin"); err != nil {
 		// rev-parse 已成功时，remote get-url 的非零退出通常就是 origin 尚未配置。
 		// 其它查询异常也保守报「没有 origin」；不把它伪装成成功。
 		return false, nil

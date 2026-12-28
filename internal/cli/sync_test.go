@@ -200,12 +200,16 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(external, ".git"))
 	t.Setenv("GIT_WORK_TREE", external)
 
-	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--json")
-	if code != 1 || strings.TrimSpace(out) != "" || !strings.Contains(errOut, "--push 需要先配置 remote") {
+	code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push")
+	if code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
 		t.Fatalf("无仓库无 remote 的 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if strings.Contains(out, "将推送到 origin") {
 		t.Fatalf("remote 检查失败前不该承诺推送:\n%s", out)
+	}
+	code, out, errOut = runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--json")
+	if code != 1 || strings.TrimSpace(out) != "" || !strings.Contains(errOut, "--push 需要先配置 remote") {
+		t.Fatalf("--json 失败路径不能输出半截 JSON: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(gdir, ".git")); !os.IsNotExist(err) {
 		t.Fatal("dry-run 不应创建 git 仓库")
@@ -214,14 +218,41 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 		t.Fatal("dry-run 不应创建锁文件")
 	}
 
-	// .git 存在但不可用时，诊断不能错误地让用户去配 remote。
+	// 祖先目录是带 origin 的仓库时，无效的 global/.git 不能让 git 向上发现祖先仓库；
+	// --git-dir 必须钉死在 global/.git。
+	parentInit := exec.Command("git", "init", "-q", home)
+	parentInit.Env = append(syncGitEnv(), "HOME="+home)
+	if b, err := parentInit.CombinedOutput(); err != nil {
+		t.Fatalf("git init parent: %v\n%s", err, b)
+	}
+	parentRemote := exec.Command("git", "-C", home, "remote", "add", "origin", remote)
+	parentRemote.Env = parentInit.Env
+	if b, err := parentRemote.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add parent: %v\n%s", err, b)
+	}
 	if err := os.MkdirAll(filepath.Join(gdir, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") || strings.Contains(errOut, "需要先配置 remote") {
 		t.Fatalf("坏 .git 应报仓库检查失败而不是误指 remote: code=%d out=%s err=%s", code, out, errOut)
 	}
+	// 显式 --remote 也不能跳过仓库可用性检查。
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push", "--remote", remote); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") {
+		t.Fatalf("坏 .git 配显式 --remote 仍应失败: code=%d out=%s err=%s", code, out, errOut)
+	}
 	if err := os.RemoveAll(filepath.Join(gdir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 悬空软链 .git 也是不可用仓库，不能误报缺 remote。
+	dangling := filepath.Join(t.TempDir(), "missing-gitdir")
+	if err := os.Symlink(dangling, filepath.Join(gdir, ".git")); err != nil {
+		t.Skipf("当前环境不支持软链: %v", err)
+	}
+	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "检查 global git 仓库失败") {
+		t.Fatalf("悬空 .git 软链应报仓库检查失败: code=%d out=%s err=%s", code, out, errOut)
+	}
+	if err := os.Remove(filepath.Join(gdir, ".git")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,6 +266,8 @@ func TestSyncDryRunChecksPushRemote(t *testing.T) {
 	if b, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, b)
 	}
+	// 此时 global 仓库有效但无 origin；外部 GIT_DIR 指向带 origin 的仓库，
+	// 只有 syncGitEnv 真正剔除了 GIT_DIR 才会继续报缺 remote。
 	if code, out, errOut := runCLI(t, "", "sync", "--scope", "global", "--dry-run", "--push"); code != 1 || !strings.Contains(errOut, "--push 需要先配置 remote") {
 		t.Fatalf("已有仓库但没有 origin 时 dry-run --push 应失败: code=%d out=%s err=%s", code, out, errOut)
 	}
