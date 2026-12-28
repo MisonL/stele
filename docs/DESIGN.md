@@ -260,12 +260,16 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
   命中就整体拒绝并列出文件与规则名（不回显原文），不产生半个提交。
 - `--push` 才推送，且永不 force；首次推送会自动 `--set-upstream`。
 - sync 的全部 git 子命令（`git init` 自身除外）都显式使用 `--git-dir=<global>/.git` 与
-  `--work-tree=<global>`；真跑和 `--dry-run` 在写 `.gitignore` 前先检查已有 `.git` 是否可用。
-  缺 `.git` 才初始化，存在但无效时直接报错，避免 git 的向上发现机制落到祖先仓库。
+  `--work-tree=<global>`，且调用方不能在子命令前自带 `--git-dir`/`--work-tree`/`-C`/`--namespace`
+  等全局选项；真跑和 `--dry-run` 在写 `.gitignore` 前先检查已有 `.git` 是否可用。缺 `.git` 才初始化，
+  存在但无效时直接报错，避免 git 的向上发现机制落到祖先仓库。前提是 global `.git` 为自包含目录仓库，
+  gitfile/bare 等特殊布局不保证；校验失败时 fail closed，不会写入。
 - `--push --dry-run` 会只读检查仓库是否已有 `origin`：未显式传 `--remote`，且 global 仓库或
   `origin` 不存在时直接 exit 1，不再承诺「将推送」；无论是否显式传 `--remote`，仓库存在但不可用
   都报仓库检查失败，不误指「缺 remote」。网络连通性、远端权限与 URL 有效性仍要真跑才能验证；
-  dry-run 的结果只反映检查时刻的本地状态（不取锁，检查与真跑之间仓库可能变化）。
+  dry-run 的结果只反映检查时刻的本地状态（不取锁，检查与真跑之间仓库可能变化）。真跑 `--push`
+  若仓库没有 `origin` 且未传 `--remote`，仍会先完成本地提交、在 push 阶段报错；本地提交保留，
+  补配 remote 后重跑可推送。
 - 仓库里只有 `.md` 与 `.gitignore`：没有隐藏状态，也没有需要维护的索引。
 - 真跑在 global 目录锁内串行（与 `add`/`edit`/`rm` 同一把锁）：并发 sync 不会在首次
   `git init` 时互撞，扫描清单与提交内容来自同一份快照；网络推送前先放锁，写记忆不会被

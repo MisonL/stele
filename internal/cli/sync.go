@@ -317,7 +317,7 @@ func syncRepoState(dir string) (exists, hasOrigin bool, err error) {
 	}
 	readOnly := []string{"GIT_OPTIONAL_LOCKS=0"}
 	if _, err := gitWithEnv(dir, readOnly, "rev-parse", "--git-dir"); err != nil {
-		return true, false, fmt.Errorf("检查 global git 仓库失败: %w", err)
+		return false, false, fmt.Errorf("检查 global git 仓库失败: %w", err)
 	}
 	if _, err := gitWithEnv(dir, readOnly, "remote", "get-url", "origin"); err != nil {
 		// rev-parse 已成功时，remote get-url 的非零退出通常就是 origin 尚未配置。
@@ -485,26 +485,39 @@ func git(dir string, args ...string) (string, error) {
 	return gitWithEnv(dir, nil, args...)
 }
 
-// gitWithEnv 同 git，但允许追加环境变量（例如 GIT_INDEX_FILE 指向临时索引）。
-//
-// 除 `git init` 外，所有命令都显式钉住 --git-dir=<dir>/.git 与 --work-tree=<dir>：
-// 只设 cwd 时，存在但无效的 .git 会让 git 向上发现祖先仓库，真跑可能把记忆提交到
-// 用户恰好放在上层的仓库里。`git init` 自身不向上发现，且目标就是 dir。
-func gitWithEnv(dir string, extra []string, args ...string) (string, error) {
-	if len(args) == 0 {
-		return "", errors.New("git 命令为空")
+// syncGitArgs 组装 sync 的 git 参数：除 init 外都显式钉住
+// --git-dir=<dir>/.git 与 --work-tree=<dir>，防止无效 .git 让 git 向上发现祖先仓库。
+// 调用方若要传 --git-dir/--work-tree/-C/--namespace 必须改走这里，避免静默覆盖钉死值。
+func syncGitArgs(dir string, args []string) (string, []string, error) {
+	if dir == "" {
+		return "", nil, errors.New("git 工作目录为空")
 	}
-	workDir := dir
-	if dir != "" {
-		abs, err := filepath.Abs(dir)
-		if err != nil {
-			return "", fmt.Errorf("解析 git 工作目录失败: %w", err)
-		}
-		workDir = abs
+	if len(args) == 0 {
+		return "", nil, errors.New("git 命令为空")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("解析 git 工作目录失败: %w", err)
 	}
 	cmdArgs := append([]string{}, args...)
-	if workDir != "" && cmdArgs[0] != "init" && cmdArgs[0] != "--git-dir" {
-		cmdArgs = append([]string{"--git-dir", filepath.Join(workDir, ".git"), "--work-tree", workDir}, cmdArgs...)
+	if cmdArgs[0] == "init" {
+		return abs, cmdArgs, nil
+	}
+	// git 全局选项必须在子命令前；首参以 - 开头说明调用方想自带 -C/--git-dir/
+	// --work-tree/--namespace 等，直接拒绝。子命令自己的同名选项（如
+	// `rev-parse --git-dir`）不在此列，不会覆盖这里钉死的仓库。
+	if strings.HasPrefix(cmdArgs[0], "-") {
+		return "", nil, fmt.Errorf("sync git 首个参数不应是全局选项 %s；仓库由 --git-dir 钉死在 global/.git", cmdArgs[0])
+	}
+	cmdArgs = append([]string{"--git-dir", filepath.Join(abs, ".git"), "--work-tree", abs}, cmdArgs...)
+	return abs, cmdArgs, nil
+}
+
+// gitWithEnv 同 git，但允许追加环境变量（例如 GIT_INDEX_FILE 指向临时索引）。
+func gitWithEnv(dir string, extra []string, args ...string) (string, error) {
+	workDir, cmdArgs, err := syncGitArgs(dir, args)
+	if err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	defer cancel()

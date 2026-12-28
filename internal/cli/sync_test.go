@@ -315,8 +315,14 @@ func TestSyncInvalidGitDirDoesNotTouchAncestor(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "parent.txt"), []byte("parent\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGit(home, "add", "parent.txt")
+	if err := os.WriteFile(filepath.Join(home, ".gitignore"), []byte(".stele.lock\n.stele-tmp-*\n.stele-trash-*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(home, "add", "parent.txt", "global", ".gitignore")
 	runGit(home, "commit", "-qm", "parent")
+	if got := runGit(home, "status", "--porcelain"); got != "" {
+		t.Fatalf("测试祖先仓库初始应干净: %q", got)
+	}
 	runGit(home, "remote", "add", "origin", remote)
 	before := runGit(home, "rev-parse", "HEAD")
 
@@ -330,12 +336,59 @@ func TestSyncInvalidGitDirDoesNotTouchAncestor(t *testing.T) {
 	if got := runGit(home, "rev-parse", "HEAD"); got != before {
 		t.Fatalf("祖先仓库 HEAD 被改动: %s -> %s", before, got)
 	}
+	if got := runGit(home, "status", "--porcelain"); got != "" {
+		t.Fatalf("sync 失败不应污染祖先工作区: %q", got)
+	}
+	if got := runGit(home, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("sync 失败不应污染祖先暂存区: %q", got)
+	}
 	if _, err := os.Stat(filepath.Join(gdir, ".gitignore")); !os.IsNotExist(err) {
 		t.Fatalf("仓库校验失败前不应写 .gitignore: %v", err)
 	}
 	refs := runGit("", "--git-dir", remote, "for-each-ref", "--format=%(refname)")
 	if refs != "" {
 		t.Fatalf("坏仓库失败时远端不该有 ref: %q", refs)
+	}
+}
+
+func TestSyncGitArgsPinsAndRejectsGlobalOptions(t *testing.T) {
+	dir := t.TempDir()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, argv, err := syncGitArgs(dir, []string{"remote", "get-url", "origin"})
+	if err != nil {
+		t.Fatalf("syncGitArgs: %v", err)
+	}
+	if work != abs {
+		t.Fatalf("workDir = %q, want %q", work, abs)
+	}
+	want := []string{"--git-dir", filepath.Join(abs, ".git"), "--work-tree", abs, "remote", "get-url", "origin"}
+	if len(argv) != len(want) {
+		t.Fatalf("argv = %v", argv)
+	}
+	for i := range want {
+		if argv[i] != want[i] {
+			t.Fatalf("argv[%d] = %q, want %q", i, argv[i], want[i])
+		}
+	}
+	if _, _, err := syncGitArgs(dir, []string{"init", "-q"}); err != nil {
+		t.Fatalf("init 不应钉 git-dir: %v", err)
+	}
+	for _, argv := range [][]string{{"--git-dir", "rev-parse"}, {"--git-dir=/tmp/other", "status"}, {"--work-tree=/tmp/other", "commit"}, {"-C", "/tmp/other", "status"}} {
+		if _, _, err := syncGitArgs(dir, argv); err == nil {
+			t.Fatalf("应拒绝全局参数 %v", argv)
+		}
+	}
+	if _, _, err := syncGitArgs("", []string{"status"}); err == nil || !strings.Contains(err.Error(), "git 工作目录为空") {
+		t.Fatalf("空工作目录应报错: %v", err)
+	}
+	if _, _, err := syncGitArgs(dir, nil); err == nil || !strings.Contains(err.Error(), "git 命令为空") {
+		t.Fatalf("空命令应报错: %v", err)
+	}
+	if _, got, err := syncGitArgs(dir, []string{"rev-parse", "--git-dir"}); err != nil || got[4] != "rev-parse" || got[5] != "--git-dir" {
+		t.Fatalf("rev-parse 的子命令 --git-dir 不应误杀: err=%v argv=%v", err, got)
 	}
 }
 
