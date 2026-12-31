@@ -1041,13 +1041,20 @@ func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
 func TestEmbeddedSkillOpeningEntryIsLimited(t *testing.T) {
 	content := Content()
 	for _, want := range []string{
-		"stele ls --limit 20",
+		"## 先跑这条\n\n```sh\nstele ls --limit 20\n```",
 		"不带参数的 `stele` 等价于 `stele ls --scope all`",
 		"没找到相关记忆就用 `stele find <关键词>`",
 		"`--limit N`，通常 20",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("内嵌 skill 应包含 %q，实际：%s", want, content)
+		}
+	}
+	for _, unwanted := range []string{
+		"## 先跑这条\n\n```sh\nstele ls\n```",
+	} {
+		if strings.Contains(content, unwanted) {
+			t.Fatalf("内嵌 skill 不应保留裸全量开工入口：%s", content)
 		}
 	}
 }

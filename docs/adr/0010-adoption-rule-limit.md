@@ -31,12 +31,14 @@ global 已有 199 条，agent 按默认规则先跑了全量 `stele ls`，把 20
 ## 原因
 
 - 受控观察已经看到全量 `ls` 的实际成本：global 199 条时，一次 `stele ls` 就进入 203 行。
-  成本不是推断；见 `docs/research/adoption.md` 的「受控观察（2026-12-29）」。
+  成本不是推断；见 `docs/research/adoption.md` 的「受控观察（n=1，2026-12-29）」。
 - `ls` 是发现入口，不是读取正文；`cat` 仍按需精读，`find` 仍可关键词定位旧记忆。
 - `ls` 按 mtime 倒序取前 N 条，`--limit` 拿到的是每个作用域最近的 N 条。这个语义由
   `docs/DESIGN.md` 的 `ls` 契约和 `internal/cli/cli_test.go` 的
   `TestLsLimitKeepsNewestPerScope` 钉住。
-- `--limit` 截断不是隐藏状态：stderr 会输出 `<scope> 还有 N 条未显示（增大 --limit 或省略 --limit 查看全部）`。
+- `--limit` 截断不是隐藏状态：`internal/cli/ls.go` 输出
+  `<scope> 还有 N 条未显示（增大 --limit 或省略 --limit 查看全部）`，并由
+  `internal/cli/cli_test.go` 的 `TestLsLimitPerScope` 覆盖文本/stderr 截断提示。
 - 选 20 不是理论最优，只是基于本机快照取的第一档常数：global 130 条、项目 7 条时，
   `stele ls --scope all` 全量 stdout 为 32387 字节，`--limit 20` stdout 为 5808 字节。它的目标是
   把第一道扫描压到小常数，不是声称 20 条一定够。
@@ -47,6 +49,8 @@ global 已有 199 条，agent 按默认规则先跑了全量 `stele ls`，把 20
 - 规则段变长，但仍远小于 dsh 的 65536 字节预算；本机安装后的偏移与字节数记录在
   `docs/research/adoption.md`，不固化进 ADR。
 - 已有主档要重新运行 `stele rules install` 才会更新规则段；skill 要重新运行 `stele skill install`。
+  旧块不会自动失效。自查方式：`stele rules install --dry-run` 若报告将替换规则段，说明主档里的
+  块仍是旧内容；`stele skill status` 会显示内嵌 skill 是否落后。
 - `--limit 20` 仍可能漏掉很久没更新但仍相关的记忆。本次受控观察没有启用限流，所以不构成
   漏检证据。漏掉旧条目的观察继续保留在 `docs/research/adoption.md` 的待验证项里。
 - 本次观察环境是新建空 git 仓库，project 侧为 0 条，只观察到 global 侧限流成本；project 侧超过
