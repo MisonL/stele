@@ -87,9 +87,10 @@
 - `stele ls --scope all` 全量实测 32387 字节、140 行。
 - `stele ls --scope all --limit 20` 实测 5808 字节、30 行（project 全量 7 条 + global 前 20 条）。
 - 复测口径：两处都只重定向 stdout 后用 `wc -c` / `wc -l` 统计；stderr 的截断说明不计入。
-- 新内嵌规则段为 1077 字节；旧块 960 字节，差 117 字节。新二进制 `stele rules install --dry-run`
-  仍显示插入偏移 754，相对当前 136135 字节主档预计安装后为 136252 字节，结束偏移约 1831，
-  仍远低于 dsh 的 65536 字节截断预算。
+- 2026-12-31 实测：新内嵌规则段资产文件为 1077 字节（含尾随换行）；`DefaultBlock` 安装时裁掉
+  尾随换行，规则段本体 1076 字节。旧块 960 字节（同为本体口径），差 116 字节。v0.8.1 实际重装后
+  规则段仍插在偏移 754，主档 136135 字节变为 136251 字节，结束偏移 1830，仍远低于 dsh 的
+  65536 字节截断预算。
 - 旧内容自查实测：新二进制 `stele rules install --dry-run` 报告「将替换规则段」；旧 skill 上
   `stele skill status` 报告「skill 已安装，是旧版本（stele 装的），跑一次 stele skill install 即可升级」。
   `skill status` 实现在 `internal/skill/skill.go` 的 `Status`，其中「stele 装的旧版本」分支由
