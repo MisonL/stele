@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-31
+
 ### Changed
 
 - `stele rules install` 写入的默认规则段把开工入口改为 `stele ls --limit 20`，并补了
