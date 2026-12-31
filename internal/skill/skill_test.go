@@ -1037,3 +1037,17 @@ func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
 		t.Fatalf("真卸载后软链应已删除（不能留悬空链接）: %v", lerr)
 	}
 }
+
+func TestEmbeddedSkillOpeningEntryIsLimited(t *testing.T) {
+	content := Content()
+	for _, want := range []string{
+		"stele ls --limit 20",
+		"不带参数的 `stele` 等价于 `stele ls --scope all`",
+		"没找到相关记忆就用 `stele find <关键词>`",
+		"`--limit N`，通常 20",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("内嵌 skill 应包含 %q，实际：%s", want, content)
+		}
+	}
+}

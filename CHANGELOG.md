@@ -4,9 +4,11 @@
 
 ### Changed
 
-- `stele rules install` 写入的默认规则段把开工入口改为 `stele ls --limit 20`，减少长记忆库的全量
-  `ls` 成本；CLI 的 `stele ls` 默认仍保持全量，既有脚本不受影响。
-- 内嵌 `SKILL.md` 的「先跑这条」同步改为 `stele ls --limit 20`。已有主档和 skill 需要分别重跑
+- `stele rules install` 写入的默认规则段把开工入口改为 `stele ls --limit 20`，并补了
+  `stele find <关键词>` 兜底；减少长记忆库的全量 `ls` 成本，同时保持 CLI 的 `stele ls` 默认全量，
+  既有脚本不受影响。
+- 内嵌 `SKILL.md` 同步改为开工先跑 `stele ls --limit 20`，统一裸 `stele` 为
+  `stele ls --scope all`，命令表改为 `--limit N`（通常 20）。已有主档和 skill 需要分别重跑
   `stele rules install`、`stele skill install` 才会更新。
 
 ## [0.8.0] - 2026-12-28

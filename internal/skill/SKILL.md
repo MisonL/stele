@@ -18,13 +18,13 @@ stele ls --limit 20
 ```
 
 每行是 `ID  AGE  TITLE — WHEN`。**ID 可以直接拿去用**，`stele cat 发版审批人` 和 `stele cat 发版审批人.md` 等价。
-不带参数的 `stele` 等价于 `stele ls` 并附动作提示；默认全量，列表很长时先用 `--limit 20` 扫最近条目，stderr 会说明还有多少条未显示。
+不带参数的 `stele` 等价于 `stele ls --scope all` 并附动作提示；默认全量。开工用上面的 `--limit 20` 扫最近条目，stderr 会说明还有多少条未显示；没找到相关记忆就用 `stele find <关键词>`。
 
 ## 命令
 
 | 目的 | 命令 |
 |---|---|
-| 看有什么 | `stele ls`（开工建议加 `--limit 20`，每个作用域最多 N 条） |
+| 看有什么 | `stele ls`（开工建议加 `--limit N`，通常 20；每个作用域最多 N 条） |
 | 读一条（顺带拿 etag） | `stele cat <id> [id...]` |
 | 新建 | `stele add --title "标题" --when "涉及…时" "正文"`（拿不准先加 `--dry-run` 预演） |
 | 更新 | `stele cat <id>` 取 etag → `stele edit <id> --etag <e> "新正文"`（唯一作用域时自动定位） |

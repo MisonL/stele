@@ -1195,3 +1195,16 @@ func TestUninstallRespectsUserEdits(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBlockOpeningEntryIsLimited(t *testing.T) {
+	block := DefaultBlock()
+	for _, want := range []string{
+		"开工先 `stele ls --limit 20`",
+		"没找到再 `stele find <关键词>`",
+		"`command -v stele` 失败",
+	} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("规则段应包含 %q，实际：%s", want, block)
+		}
+	}
+}
