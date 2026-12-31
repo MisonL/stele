@@ -50,7 +50,8 @@ global 已有 199 条，agent 按默认规则先跑了全量 `stele ls`，把 20
   `docs/research/adoption.md`，不固化进 ADR。
 - 已有主档要重新运行 `stele rules install` 才会更新规则段；skill 要重新运行 `stele skill install`。
   旧块不会自动失效。自查方式：`stele rules install --dry-run` 若报告将替换规则段，说明主档里的
-  块仍是旧内容；`stele skill status` 会显示内嵌 skill 是否落后。
+  块仍是旧内容；`stele skill status` 会显示内嵌 skill 是否落后。实测证据见
+  `docs/research/adoption.md` 的实测快照。
 - `--limit 20` 仍可能漏掉很久没更新但仍相关的记忆。本次受控观察没有启用限流，所以不构成
   漏检证据。漏掉旧条目的观察继续保留在 `docs/research/adoption.md` 的待验证项里。
 - 本次观察环境是新建空 git 仓库，project 侧为 0 条，只观察到 global 侧限流成本；project 侧超过

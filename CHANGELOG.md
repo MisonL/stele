@@ -9,7 +9,8 @@
   既有脚本不受影响。
 - 内嵌 `SKILL.md` 同步改为开工先跑 `stele ls --limit 20`，统一裸 `stele` 为
   `stele ls --scope all`，命令表改为 `--limit N`（通常 20）。已有主档和 skill 需要分别重跑
-  `stele rules install`、`stele skill install` 才会更新。
+  `stele rules install`、`stele skill install` 才会更新；可用 `stele rules install --dry-run` 和
+  `stele skill status` 自查是否仍是旧内容。
 
 ## [0.8.0] - 2026-12-28
 

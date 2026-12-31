@@ -1041,20 +1041,32 @@ func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
 func TestEmbeddedSkillOpeningEntryIsLimited(t *testing.T) {
 	content := Content()
 	for _, want := range []string{
-		"## 先跑这条\n\n```sh\nstele ls --limit 20\n```",
 		"不带参数的 `stele` 等价于 `stele ls --scope all`",
-		"没找到相关记忆就用 `stele find <关键词>`",
+		"列表不为空但任务需要更多线索时用 `stele find <关键词>`",
 		"`--limit N`，通常 20",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("内嵌 skill 应包含 %q，实际：%s", want, content)
 		}
 	}
-	for _, unwanted := range []string{
-		"## 先跑这条\n\n```sh\nstele ls\n```",
-	} {
-		if strings.Contains(content, unwanted) {
-			t.Fatalf("内嵌 skill 不应保留裸全量开工入口：%s", content)
-		}
+
+	section := strings.Index(content, "## 先跑这条")
+	if section < 0 {
+		t.Fatal("内嵌 skill 缺少「先跑这条」")
+	}
+	after := content[section:]
+	const fence = "```sh\n"
+	start := strings.Index(after, fence)
+	if start < 0 {
+		t.Fatalf("「先跑这条」后没有 sh 代码块：%s", after)
+	}
+	start += len(fence)
+	end := strings.Index(after[start:], "\n```")
+	if end < 0 {
+		t.Fatalf("「先跑这条」的代码块没有闭合：%s", after[start:])
+	}
+	command := after[start : start+end]
+	if command != "stele ls --limit 20" {
+		t.Fatalf("「先跑这条」应只给限流入口，实际：%q", command)
 	}
 }

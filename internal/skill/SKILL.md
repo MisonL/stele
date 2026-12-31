@@ -18,7 +18,7 @@ stele ls --limit 20
 ```
 
 每行是 `ID  AGE  TITLE — WHEN`。**ID 可以直接拿去用**，`stele cat 发版审批人` 和 `stele cat 发版审批人.md` 等价。
-不带参数的 `stele` 等价于 `stele ls --scope all` 并附动作提示；默认全量。开工用上面的 `--limit 20` 扫最近条目，stderr 会说明还有多少条未显示；没找到相关记忆就用 `stele find <关键词>`。
+不带参数的 `stele` 等价于 `stele ls --scope all` 并附动作提示；默认全量。开工用上面的 `--limit 20` 扫最近条目，stderr 会说明还有多少条未显示；列表不为空但任务需要更多线索时用 `stele find <关键词>`。
 
 ## 命令
 

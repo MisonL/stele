@@ -90,6 +90,10 @@
 - 新内嵌规则段为 1077 字节；旧块 960 字节，差 117 字节。新二进制 `stele rules install --dry-run`
   仍显示插入偏移 754，相对当前 136135 字节主档预计安装后为 136252 字节，结束偏移约 1831，
   仍远低于 dsh 的 65536 字节截断预算。
+- 旧内容自查实测：新二进制 `stele rules install --dry-run` 报告「将替换规则段」；旧 skill 上
+  `stele skill status` 报告「skill 已安装，是旧版本（stele 装的），跑一次 stele skill install 即可升级」。
+  `skill status` 实现在 `internal/skill/skill.go` 的 `Status`，由 `internal/skill/skill_test.go`
+  的 `TestStatusReportsOwnership` 覆盖。
 - 也就是说，只把开工扫描入口换成 `--limit 20`，这一步列表输出的**字节量**降到全量的约 18%
   （5808 / 32387；按行数是 30 / 140 ≈ 21%）。这不等于等比例降低整个会话成本，也不证明不会
   漏掉旧但相关的记忆；只是确认了「记忆增多后全量 `ls` 的上下文成本确实在涨，且 `--limit`
