@@ -3,10 +3,10 @@
 
 `~/.stele/` 下的纯 Markdown（`project` 本仓库 / `global` 跨项目）。只通过 `stele` CLI 读写，不要直接编辑文件（会绕过 etag 和密钥检查）。
 
-- 开工先 `stele ls`，相关的 `stele cat <id>` 读原文；上下文压缩后重跑，列表为空就直接干活。
+- 开工先 `stele ls --limit 20`，相关的 `stele cat <id>` 读原文；列表不为空但任务需要更多线索时 `stele find <关键词>`；上下文压缩后重跑，列表为空就直接干活。
 - 记忆是旧结论，用前核对源码。
 - 长期约定、偏好、纠错当场写入：`stele add --title "标题" --when "涉及…时" "正文"`，多行用 `--stdin`；跨项目加 `--scope global`。
 - 改或删先 `stele cat <id>` 拿 etag，再 `stele edit <id> --etag <e> "现行结论"` 或 `stele rm <id> --etag <e>`。
 - 不记代码或 `git log` 能查到的、一次性要求、任何密钥。
-- 环境里没有 `stele`（`stele ls` 报 command not found）就跳过本节，直接按本文件与项目约定干活；本节只在不装它时零成本，不构成前置依赖。
+- 环境里没有 `stele`（`command -v stele` 失败，或 `stele ls` 报 command not found）就跳过本节，直接按本文件与项目约定干活；本节只在不装它时零成本，不构成前置依赖。
 <!-- stele:end -->

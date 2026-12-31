@@ -1037,3 +1037,60 @@ func TestSymlinkThroughAliasedPathIsRecognized(t *testing.T) {
 		t.Fatalf("真卸载后软链应已删除（不能留悬空链接）: %v", lerr)
 	}
 }
+
+func TestEmbeddedSkillOpeningEntryIsLimited(t *testing.T) {
+	content := Content()
+	for _, want := range []string{
+		"不带参数的 `stele` 等价于 `stele ls --scope all`",
+		"列表不为空但任务需要更多线索时用 `stele find <关键词>`",
+		"`--limit N`，通常 20",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("内嵌 skill 应包含 %q，实际：%s", want, content)
+		}
+	}
+
+	section := strings.Index(content, "## 先跑这条")
+	if section < 0 {
+		t.Fatal("内嵌 skill 缺少「先跑这条」")
+	}
+	after := content[section:]
+	const fence = "```sh\n"
+	start := strings.Index(after, fence)
+	if start < 0 {
+		t.Fatalf("「先跑这条」后没有 sh 代码块：%s", after)
+	}
+	start += len(fence)
+	end := strings.Index(after[start:], "\n```")
+	if end < 0 {
+		t.Fatalf("「先跑这条」的代码块没有闭合：%s", after[start:])
+	}
+	command := after[start : start+end]
+	if command != "stele ls --limit 20" {
+		t.Fatalf("「先跑这条」应只给限流入口，实际：%q", command)
+	}
+}
+
+func TestStatusReportsOldVersion(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	old := "旧版本 skill 内容\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(hashOf(old)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Status(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Present || st.Current || !st.Owned {
+		t.Fatalf("应报告 stele 装的旧 skill：present=%v current=%v owned=%v", st.Present, st.Current, st.Owned)
+	}
+	if !strings.Contains(st.Message, "旧版本") {
+		t.Fatalf("状态消息应报告旧版本: %q", st.Message)
+	}
+}

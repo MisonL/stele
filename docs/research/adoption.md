@@ -78,7 +78,7 @@
 ## 落地进度（2026-12-28）
 
 已按 ADR 0009 实现 `stele ls --limit N`：按作用域分别限流，默认全量，`--json` 保持数组，
-截断说明走 stderr。规则段暂不修改，后续用真实会话观察是否值得写进规则段。
+截断说明走 stderr。规则段先暂不修改，等真实会话观察；2026-12-29 受控观察后的调整见 ADR 0010。
 
 ## 实测快照（2026-12-29）
 
@@ -87,17 +87,38 @@
 - `stele ls --scope all` 全量实测 32387 字节、140 行。
 - `stele ls --scope all --limit 20` 实测 5808 字节、30 行（project 全量 7 条 + global 前 20 条）。
 - 复测口径：两处都只重定向 stdout 后用 `wc -c` / `wc -l` 统计；stderr 的截断说明不计入。
+- 新内嵌规则段为 1077 字节；旧块 960 字节，差 117 字节。新二进制 `stele rules install --dry-run`
+  仍显示插入偏移 754，相对当前 136135 字节主档预计安装后为 136252 字节，结束偏移约 1831，
+  仍远低于 dsh 的 65536 字节截断预算。
+- 旧内容自查实测：新二进制 `stele rules install --dry-run` 报告「将替换规则段」；旧 skill 上
+  `stele skill status` 报告「skill 已安装，是旧版本（stele 装的），跑一次 stele skill install 即可升级」。
+  `skill status` 实现在 `internal/skill/skill.go` 的 `Status`，其中「stele 装的旧版本」分支由
+  `internal/skill/skill_test.go` 的 `TestStatusReportsOldVersion` 覆盖。
 - 也就是说，只把开工扫描入口换成 `--limit 20`，这一步列表输出的**字节量**降到全量的约 18%
   （5808 / 32387；按行数是 30 / 140 ≈ 21%）。这不等于等比例降低整个会话成本，也不证明不会
   漏掉旧但相关的记忆；只是确认了「记忆增多后全量 `ls` 的上下文成本确实在涨，且 `--limit`
   能把它压回一个小常数」。
-- 规则段仍保持 `stele ls` 不变。是否把它改成 `stele ls --limit 20`，继续等真实会话观察：
-  记录是否出现「该想起的记忆没在限流后的列表里（global 前 20 / project 全量），后来靠
-  `find` 才找到」的案例，再决定要不要改。
+- 规则段原保持 `stele ls` 不变；下面的受控观察（n=1）给出了把默认开工入口改成
+  `stele ls --limit 20` 的证据，结论见 ADR 0010。
+
+## 受控观察（n=1，2026-12-29）
+
+- 观察方式：在 `/tmp/stele-observe` 建空 git 仓库，派一个独立 subagent 执行小任务；任务只说
+  「按当前环境已经加载的默认开工约定准备上下文」，没有显式点名 `stele`。
+- 该会话确实加载了 stele 规则段和 skill，先 `command -v stele`，再跑 `stele ls`。
+- 当时 global 有 199 条记忆，`stele ls` 全量输出 203 行；agent 把整份列表读进了上下文。
+- 之后它才跑 `stele ls --limit 3` 验证限流可用，并从 199 条里只 `cat` 了 4 条与 /tmp、
+  启动目录、并发日志等风险相关的记忆。它明确复盘：如果重来一次，应先 `--limit N` 拿规模，
+  而不是先全量。
+- 这次没有启用限流，所以不构成漏检证据；它只证明旧规则确实会让 agent 把全量 `ls` 当开工入口。
+- 观察仓是新建空 git 仓库，project 侧为 0 条。project 超过 20 条后被每个作用域截断的实际效果
+  还没观察到，继续留在待验证里。
+- 因此把规则段和 skill 的开工入口改为 `stele ls --limit 20`；CLI 默认仍保持全量，兼容不受影响。
 
 ## 待验证
 
-- 规则段调整后 Agent 是否真的更常调用 `stele`，需要会话观察，不能只靠 `omp render-system`。
-- `ls --limit` 的截断语义、是否每作用域限流、JSON 是否保持数组，需要实现前评审。
+- 规则段改成 `--limit 20` 后，Agent 是否真的更常调用 `stele`，以及是否出现「相关旧记忆不在
+  每个作用域前 20 条、后来靠 `find` 找回」的案例，需要继续会话观察。project 超过 20 条后的
+  截断效果尤其还没观察到。
 - agy 安装后才能验证规则与 skill 落点。
 - 本机文件 mtime 只能作为写量背景，不能作为采用率指标。
