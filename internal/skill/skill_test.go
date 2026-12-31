@@ -1070,3 +1070,27 @@ func TestEmbeddedSkillOpeningEntryIsLimited(t *testing.T) {
 		t.Fatalf("「先跑这条」应只给限流入口，实际：%q", command)
 	}
 }
+
+func TestStatusReportsOldVersion(t *testing.T) {
+	l := testLayout(t)
+	mustMkdir(t, l.Canonical)
+	path := filepath.Join(l.Canonical, FileName)
+	old := "旧版本 skill 内容\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Canonical, markerName), []byte(hashOf(old)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Status(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Present || st.Current || !st.Owned {
+		t.Fatalf("应报告 stele 装的旧 skill：present=%v current=%v owned=%v", st.Present, st.Current, st.Owned)
+	}
+	if !strings.Contains(st.Message, "旧版本") {
+		t.Fatalf("状态消息应报告旧版本: %q", st.Message)
+	}
+}
